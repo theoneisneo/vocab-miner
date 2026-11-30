@@ -376,19 +376,45 @@ main { padding: 12px 16px 96px; max-width: 760px; margin: 0 auto; }
 .title-reading { flex-basis: 100%; font-size: 13px; color: var(--muted); }
 
 /* 五十音 */
-.kana-grid { display: grid; grid-template-columns: 34px repeat(5, 1fr); gap: 4px; margin: 6px 0; }
+.kana-grid { display: grid; grid-template-columns: 34px repeat(var(--cols, 5), 1fr); gap: 4px; margin: 6px 0; }
 .kana-col { text-align: center; font-size: 11px; color: var(--accent); }
-.kana-row { display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); }
-.kana-cell { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 2px; min-width: 0;
-  border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; }
-.kana-cell.empty { border: 0; cursor: default; }
-.kana-h { font-size: 24px; line-height: 1.1; }
+.kana-row { display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px;
+  color: var(--muted); background: var(--surface); border-radius: 8px; }
+.kana-row > span:first-child { font-size: 15px; color: var(--text); }
+/* a cell: the plain sound, its dakuon / handakuon below it (on wide screens to its right, as in the printed chart) */
+.kana-cell { display: flex; flex-direction: column; align-items: stretch; min-width: 0; padding: 2px;
+  border: 1px solid var(--line); border-radius: 8px; }
+.kana-cell.empty { border: 0; }
+.kana-vars { display: flex; border-top: 1px solid var(--line); }
+.kana-vars > .kana-s + .kana-s { border-left: 1px solid var(--line); }
+.kana-s { display: flex; flex-direction: column; align-items: center; gap: 1px; flex: 1; min-width: 0; padding: 4px 1px;
+  border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.kana-h { font-size: 24px; line-height: 1.1; white-space: nowrap; }
 .kana-k { font-size: 12px; color: var(--muted); margin-left: 2px; }
-.kana-r { font-size: 11px; color: var(--accent); }
+.kana-r { font-size: 11px; color: var(--accent); white-space: nowrap; }
 .kana-n { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: pre; }
-.kana-cell.ping { animation: kana-ping .6s ease-out; }
+.kana-vars .kana-h { font-size: 16px; }
+.kana-vars .kana-k { font-size: 9px; }
+.kana-vars .kana-r { font-size: 10px; }
+.kana-vars .kana-n { font-size: 9px; }
+.kana-cell.v2 .kana-vars .kana-k { display: none; }
+.kana-cell.v2 .kana-vars .kana-n { font-size: 8px; letter-spacing: -0.02em; }
+.kana-s.ping { animation: kana-ping .6s ease-out; }
 @keyframes kana-ping { from { background: color-mix(in srgb, var(--accent) 35%, transparent); } to { background: transparent; } }
-.kana-foot { margin-top: 8px; }
+@media (min-width: 720px) {
+  .kana-cell { flex-direction: row; }
+  .kana-cell > .kana-s.main { flex: 1; }
+  .kana-vars { flex: 1; border-top: 0; border-left: 1px solid var(--line); margin: 6px 0; }
+  .kana-cell.v2 .kana-vars .kana-k { display: inline; }
+  .kana-cell.v2 .kana-vars .kana-n { font-size: 9px; }
+  .kana-h { font-size: 30px; }
+  .kana-vars .kana-h { font-size: 20px; }
+}
+.kana-sec { margin: 18px 0 4px; font-size: 18px; color: var(--accent); }
+.kana-sec small { margin-left: 10px; font-size: 12px; font-weight: normal; color: var(--muted); }
+.kana-mix { list-style: none; padding: 0; margin: 6px 0; font-size: 14px; }
+.kana-mix li { display: flex; gap: 12px; align-items: baseline; padding: 2px 0; }
+.kana-mix .kana-n { font-size: 12px; min-width: 52px; text-align: right; }
 
 /* links to other places (streaming services...) */
 .song-link { text-decoration: none; }
@@ -434,12 +460,22 @@ main { padding: 12px 16px 96px; max-width: 760px; margin: 0 auto; }
   justify-content: center; padding: 12px 16px calc(16px + env(safe-area-inset-bottom)); }
 .kana-card-wrap { width: min(520px, 100%); display: flex; flex-direction: column; gap: 12px; }
 .kana-card-head { display: flex; align-items: center; justify-content: space-between; }
-.kana-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 24px 12px; border: 1px solid var(--line);
-  border-radius: var(--radius); background: var(--surface); color: var(--text); cursor: pointer; font: inherit; }
-.kana-card-h { font-size: 120px; line-height: 1.1; }
-.kana-card-k { font-size: 48px; line-height: 1.2; color: var(--muted); }
+.kana-card { display: flex; flex-direction: column; align-items: stretch; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--surface); color: var(--text); overflow: hidden; }
+.kana-card-main, .kana-card-var { display: flex; flex-direction: column; align-items: center; gap: 4px; border: 0;
+  background: none; color: inherit; font: inherit; cursor: pointer; }
+.kana-card-main { padding: 24px 12px 16px; }
+.kana-card-h { font-size: 120px; line-height: 1.1; white-space: nowrap; }
+.kana-card-h.long { font-size: 84px; }
+.kana-card-k { font-size: 40px; color: var(--muted); margin-left: 8px; }
 .kana-card-r { font-size: 28px; color: var(--accent); }
+.kana-card-r.small { font-size: 20px; }
 .kana-card-n { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.kana-card-vars { display: flex; border-top: 1px solid var(--line); }
+.kana-card-var { flex: 1; min-width: 0; padding: 14px 4px; }
+.kana-card-var + .kana-card-var { border-left: 1px solid var(--line); }
+.kana-card-vh { font-size: 56px; line-height: 1.1; white-space: nowrap; }
+.kana-card-vk { font-size: 22px; color: var(--muted); margin-left: 4px; }
 .kana-card-row { display: flex; gap: 8px; }
 .kana-card-row > button { flex: 1; }
 .auto-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

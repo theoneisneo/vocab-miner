@@ -508,38 +508,78 @@ function songRow(id, ds, d, controls = null) {
 
 // ---------- 五十音: plain kana with how often each occurs in this data file; tap to hear it ----------
 const isJapanese = (ds) => (ds.lang || "").split("-")[0] === "ja";
+// The same layout as scripts/kana_chart.py: a plain kana and its dakuon / handakuon share a cell (が with か, ば and
+// ぱ with は); contracted sounds (きゃ) follow in a table of their own, voiced ones (ぎゃ) in the cell of the plain one.
 const KANA_ROWS = [["あ行", "あいうえお", "a i u e o"], ["か行", "かきくけこ", "ka ki ku ke ko"],
   ["さ行", "さしすせそ", "sa shi su se so"], ["た行", "たちつてと", "ta chi tsu te to"],
   ["な行", "なにぬねの", "na ni nu ne no"], ["は行", "はひふへほ", "ha hi fu he ho"],
   ["ま行", "まみむめも", "ma mi mu me mo"], ["や行", "や ゆ よ", "ya - yu - yo"],
   ["ら行", "らりるれろ", "ra ri ru re ro"], ["わ行", "わ   を", "wa - - - wo"], ["ん", "ん    ", "n - - - -"]];
+const KANA_VOICED = [["かきくけこ", "がぎぐげご", "ga gi gu ge go"], ["さしすせそ", "ざじずぜぞ", "za ji zu ze zo"],
+  ["たちつてと", "だぢづでど", "da ji(di) zu(du) de do"], ["はひふへほ", "ばびぶべぼ", "ba bi bu be bo"],
+  ["はひふへほ", "ぱぴぷぺぽ", "pa pi pu pe po"]];
+const YOON = [["き", "ky", "ki", [["ぎ", "gy"]]], ["し", "sh", "shi", [["じ", "j"]]], ["ち", "ch", "chi", []],
+  ["に", "ny", "ni", []], ["ひ", "hy", "hi", [["び", "by"], ["ぴ", "py"]]], ["み", "my", "mi", []], ["り", "ry", "ri", []]];
+const YOON_TAIL = { "ゃ": "a", "ゅ": "u", "ょ": "o" };
+const YOON_HEAD = new Set("きしちにひみりぎじぢびぴ");
+const FOREIGN_TAIL = new Set("ぁぃぅぇぉ");
 const SMALL_KANA = new Set("ぁぃぅぇぉっゃゅょゎゕゖ");
+const KANA_KINDS = [["plain", "清音"], ["voiced", "濁音"], ["sokuon", "促音 っ"], ["yoon", "拗音"], ["long", "長音 ー"],
+  ["semi", "半濁音"], ["foreign", "外來音（ファ、ティ…）"], ["other", "其他小字"]];
 
-/** Counts over the readings of every line (kanji by ruby, kana as written); katakana counted as hiragana. */
-function kanaCounts(ds) {
-  const plain = new Map();
-  const kinds = { plain: 0, dakuten: 0, handakuten: 0, small: 0, long: 0 };
-  for (const doc of ds.docs) for (const line of doc.lines) for (const sg of line.seg) {
-    for (const ch of (sg[1] || sg[0])) {
-      if (ch === "ー") { kinds.long++; continue; }
-      const code = ch.codePointAt(0);
-      const h = code >= 0x30a1 && code <= 0x30f6 ? String.fromCodePoint(code - 0x60) : ch;
-      const hc = h.codePointAt(0);
-      if (hc < 0x3041 || hc > 0x3096) continue;
-      const base = h.normalize("NFD");
-      if (SMALL_KANA.has(h)) kinds.small++;
-      else if (base.includes("゙")) kinds.dakuten++;
-      else if (base.includes("゚")) kinds.handakuten++;
-      else { kinds.plain++; plain.set(h, (plain.get(h) || 0) + 1); }
-    }
+/** The kana table: {plain: [[label, [cell or null] x5]], yoon: [[[head, romaji], cells]]}; a cell is
+ * [[kana, romaji], ...]: the plain sound first, then its voiced ones. */
+const KANA_TABLE = (() => {
+  const variants = new Map();
+  for (const [plain, voiced, roma] of KANA_VOICED) {
+    const r = roma.split(" ");
+    [...plain].forEach((k, c) => variants.set(k, [...(variants.get(k) || []), [voiced[c], r[c]]]));
   }
-  return { plain, kinds, total: Object.values(kinds).reduce((a, b) => a + b, 0) || 1 };
+  const plain = KANA_ROWS.map(([label, kana, roma]) => {
+    const r = roma.split(" ");
+    return [label, [...kana].map((k, c) => (k === " " ? null : [[k, r[c]], ...(variants.get(k) || [])]))];
+  });
+  const yoon = YOON.map(([head, ro, label, voiced]) => [[head, label], Object.entries(YOON_TAIL).map(([tail, v]) =>
+    [[head + tail, ro + v], ...voiced.map(([vk, vr]) => [vk + tail, vr + v])])]);
+  return { plain, yoon };
+})();
+
+const toHira = (ch) => { const c = ch.codePointAt(0); return c >= 0x30a1 && c <= 0x30f6 ? String.fromCodePoint(c - 0x60) : ch; };
+const toKata = (s) => [...s].map((ch) => { const c = ch.codePointAt(0); return c >= 0x3041 && c <= 0x3096 ? String.fromCodePoint(c + 0x60) : ch; }).join("");
+
+function kanaKind(s) {
+  if (s === "ー") return "long";
+  if (s === "っ") return "sokuon";
+  if (s.length === 2) return s[1] in YOON_TAIL && YOON_HEAD.has(s[0]) ? "yoon" : "foreign";
+  if (SMALL_KANA.has(s)) return "other";
+  const base = s.normalize("NFD");
+  return base.includes("゙") ? "voiced" : base.includes("゚") ? "semi" : "plain";
 }
 
-/** Say one kana. Katakana goes to the voice so は / へ are not read as the particles wa / e. */
-function sayKana(h) {
+/** Counts of the sounds in the readings of every line (kanji by ruby, kana as written; katakana counted as
+ * hiragana). A contracted sound (きゃ) or a foreign pair (ふぁ) is one sound, not two. */
+function kanaCounts(ds) {
+  const counts = new Map(), kinds = {};
+  let total = 0;
+  const add = (s) => { counts.set(s, (counts.get(s) || 0) + 1); const k = kanaKind(s); kinds[k] = (kinds[k] || 0) + 1; total++; };
+  for (const doc of ds.docs) for (const line of doc.lines) {
+    const hs = [...line.seg.map((sg) => sg[1] || sg[0]).join("")].map(toHira);
+    for (let i = 0; i < hs.length; i++) {
+      const c = hs[i], next = hs[i + 1] || "";
+      if (c === "ー") add(c);
+      else if (c >= "ぁ" && c <= "ゖ") {
+        if (!SMALL_KANA.has(c) && (next in YOON_TAIL || FOREIGN_TAIL.has(next))) { add(c + next); i++; }
+        else add(c);
+      }
+    }
+  }
+  return { counts, kinds, total: total || 1 };
+}
+
+/** Say kana. Katakana goes to the voice so は / へ are not read as the particles wa / e. */
+function sayKana(...kana) {
   // a lone kana is said clipped; as a sentence of its own ("ア。") it gets its full length and a proper ending
-  speakJa(`${String.fromCodePoint(h.codePointAt(0) + 0x60)}。`, 0.7);
+  speakJa(kana.map((k) => `${toKata(k)}。`).join(""), 0.7);
 }
 
 /** Say Japanese text with the device's voice (kana chart, word cards). Written for Safari's engine, which every
@@ -583,13 +623,10 @@ function autoRow(on, onToggle, onChange = () => {}) {
     el("label", { class: "auto-label" }, say, "唸出來"));
 }
 
-/** 五十音卡: one kana at a time, big, with its romaji and count; ‹ › or 自動播放. */
+/** 五十音卡: one cell of the chart at a time (か with が, きゃ with ぎゃ), big, with romaji and counts; ‹ › or 自動播放. */
 function openKanaCards(ds) {
-  const { plain, total } = kanaCounts(ds);
-  const table = KANA_ROWS.flatMap(([, kana, roma]) => {
-    const r = roma.split(" ");
-    return [...kana].map((h, c) => [h, r[c]]).filter(([h]) => h !== " ");
-  });
+  const { counts, total } = kanaCounts(ds);
+  const table = [...KANA_TABLE.plain, ...KANA_TABLE.yoon].flatMap(([, cells]) => cells.filter(Boolean));
   let order = table, i = 0, on = false, random = false, timer = null;
   const box = el("div", { class: "kana-cards", role: "dialog", "aria-modal": "true", "aria-label": "五十音卡" });
   const close = () => { clearTimeout(timer); box.remove(); document.removeEventListener("keydown", onKey); };
@@ -600,19 +637,25 @@ function openKanaCards(ds) {
     else if (ev.key === "ArrowRight") go(1);
     else if (ev.key === "ArrowLeft") go(-1);
   };
+  const count = (k) => { const n = counts.get(k) || 0; return `${n.toLocaleString("en-US")} 次（${(n / total * 100).toFixed(2)}%）`; };
   function show(say) {
     clearTimeout(timer);
-    const [h, r] = order[i];
-    const n = plain.get(h) || 0;
+    const cell = order[i];
+    const [[h, r], ...more] = cell;
     box.replaceChildren(el("div", { class: "kana-card-wrap" },
       el("div", { class: "kana-card-head" },
         el("strong", {}, `五十音卡 ${i + 1} / ${order.length}`),
         el("button", { class: "icon-btn", "aria-label": "關閉", onclick: close }, "✕")),
-      el("button", { class: "kana-card", "aria-label": `${h} ${r}，點一下發音`, onclick: () => sayKana(h) },
-        el("span", { class: "kana-card-h" }, h),
-        el("span", { class: "kana-card-k" }, String.fromCodePoint(h.codePointAt(0) + 0x60)),
-        el("span", { class: "kana-card-r" }, r),
-        el("span", { class: "kana-card-n" }, `出現 ${n.toLocaleString("en-US")} 次（${(n / total * 100).toFixed(2)}%）`)),
+      el("div", { class: "kana-card" },
+        el("button", { class: "kana-card-main", "aria-label": `${h} ${r}，點一下發音`, onclick: () => sayKana(h) },
+          el("span", { class: h.length > 1 ? "kana-card-h long" : "kana-card-h" }, h, el("span", { class: "kana-card-k" }, toKata(h))),
+          el("span", { class: "kana-card-r" }, r),
+          el("span", { class: "kana-card-n" }, `出現 ${count(h)}`)),
+        more.length ? el("div", { class: "kana-card-vars" }, more.map(([vk, vr]) =>
+          el("button", { class: "kana-card-var", "aria-label": `${vk} ${vr}，點一下發音`, onclick: () => sayKana(vk) },
+            el("span", { class: "kana-card-vh" }, vk, el("span", { class: "kana-card-vk" }, toKata(vk))),
+            el("span", { class: "kana-card-r small" }, vr),
+            el("span", { class: "kana-card-n" }, count(vk))))) : null),
       el("div", { class: "kana-card-row" },
         el("button", { class: "secondary", onclick: () => go(-1) }, "‹ 上一個"),
         el("button", { class: "primary", onclick: () => go(1) }, "下一個 ›")),
@@ -624,7 +667,7 @@ function openKanaCards(ds) {
         i = Math.max(0, order.indexOf(cur));
         show(false);
       } }), "隨機順序")));
-    if (say) sayKana(h);
+    if (say) sayKana(...cell.map(([k]) => k));
     if (on) timer = setTimeout(() => { if (box.isConnected) go(1); }, autoSeconds() * 1000);
   }
   document.body.append(box);
@@ -632,40 +675,55 @@ function openKanaCards(ds) {
   show(false);
 }
 
-function renderKana(ds) {
-  const { plain, kinds, total } = kanaCounts(ds);
-  const digits = Math.max(...plain.values(), 0).toLocaleString("en-US").length;
-  const pct = (n) => `${(n / total * 100).toFixed(2)}%`.padStart(6, " ");      // figure space keeps width
-  const cnt = (n) => n.toLocaleString("en-US").padStart(digits, " ");
-  const grid = el("div", { class: "kana-grid" },
-    el("div", {}), ["あ段", "い段", "う段", "え段", "お段"].map((c) => el("div", { class: "kana-col" }, c)));
-  for (const [label, kana, roma] of KANA_ROWS) {
-    const romas = roma.split(" ");
-    grid.append(el("div", { class: "kana-row" }, label));
-    [...kana].forEach((h, c) => {
-      if (h === " ") { grid.append(el("div", { class: "kana-cell empty" })); return; }
-      const n = plain.get(h) || 0;
-      const cell = el("button", { class: "kana-cell", "aria-label": `${h} ${romas[c]}，出現 ${n} 次，點一下發音` },
-        el("span", { class: "kana-h" }, h, el("span", { class: "kana-k" }, String.fromCodePoint(h.codePointAt(0) + 0x60))),
-        el("span", { class: "kana-r" }, romas[c]),
-        el("span", { class: "kana-n" }, pct(n)),
-        el("span", { class: "kana-n" }, `${cnt(n)}次`));
-      cell.addEventListener("click", () => {
-        sayKana(h);
-        cell.classList.remove("ping");
-        void cell.offsetWidth;                      // restart the highlight animation
-        cell.classList.add("ping");
-      });
-      grid.append(cell);
+/** One table of the chart: column heads, row labels (text or [kana, romaji]), cells with the plain sound on the left
+ * and its voiced ones on the right. Tap a sound to hear it. */
+function kanaGrid(rows, cols, counts, total) {
+  const digits = Math.max(...counts.values(), 0).toLocaleString("en-US").length;
+  const pct = (n) => `${(n / total * 100).toFixed(2)}%`;
+  const grid = el("div", { class: "kana-grid", style: `--cols:${cols.length}` }, el("div", {}),cols.map((c) => el("div", { class: "kana-col" }, c)));
+  const sound = ([k, r], main) => {
+    const n = counts.get(k) || 0;
+    const b = el("button", { class: main ? "kana-s main" : "kana-s", "aria-label": `${k} ${r}，出現 ${n} 次，點一下發音` },
+      el("span", { class: "kana-h" }, k, el("span", { class: "kana-k" }, toKata(k))),
+      el("span", { class: "kana-r" }, r),
+      el("span", { class: "kana-n" }, n.toLocaleString("en-US").padStart(digits, " ")),   // figure space keeps width
+      el("span", { class: "kana-n" }, pct(n)));
+    b.addEventListener("click", () => {
+      sayKana(k);
+      b.classList.remove("ping");
+      void b.offsetWidth;                      // restart the highlight animation
+      b.classList.add("ping");
     });
+    return b;
+  };
+  for (const [label, cells] of rows) {
+    grid.append(Array.isArray(label)
+      ? el("div", { class: "kana-row" }, el("span", {}, label[0]), el("span", { class: "kana-r" }, label[1]))
+      : el("div", { class: "kana-row" }, label));
+    for (const cell of cells) {
+      if (!cell) { grid.append(el("div", { class: "kana-cell empty" })); continue; }
+      const [main, ...more] = cell;
+      grid.append(el("div", { class: `kana-cell v${more.length}` }, sound(main, true),
+        more.length ? el("div", { class: "kana-vars" }, more.map((v) => sound(v, false))) : null));
+    }
   }
-  const share = (k) => (kinds[k] / total * 100).toFixed(2);
+  return grid;
+}
+
+function renderKana(ds) {
+  const { counts, kinds, total } = kanaCounts(ds);
+  const mix = KANA_KINDS.filter(([k]) => kinds[k]).sort((a, b) => kinds[b[0]] - kinds[a[0]]);
   return [
-    el("p", { class: "hint" }, `點假名聽發音。數字是這份資料的歌詞讀音裡，每個音出現的頻率和次數（平假名、片假名合併，共 ${total.toLocaleString("en-US")} 個假名）。`),
+    el("p", { class: "hint" }, `點假名聽發音。數字是這份資料的歌詞讀音裡，每個音出現的次數和占全部的比例`
+      + `（平假名、片假名合併；拗音「きゃ」算一個音；共 ${total.toLocaleString("en-US")} 個音）。`),
     el("button", { class: "secondary", onclick: () => openKanaCards(ds) }, "五十音卡（可自動播放）"),
-    grid,
-    el("p", { class: "hint kana-foot" }, `清音 ${share("plain")}%・濁音 ${share("dakuten")}%・小字（拗音、促音）${share("small")}%・`
-      + `長音 ${share("long")}%・半濁音 ${share("handakuten")}%`),
+    kanaGrid(KANA_TABLE.plain, ["あ段", "い段", "う段", "え段", "お段"], counts, total),
+    el("h3", { class: "kana-sec" }, "拗音", el("small", {}, "い段的音＋小字 ゃ ゅ ょ")),
+    kanaGrid(KANA_TABLE.yoon, ["ゃ ya", "ゅ yu", "ょ yo"], counts, total),
+    el("h3", { class: "kana-sec" }, "全部的音的組成"),
+    el("ul", { class: "kana-mix" }, mix.map(([k, name]) => el("li", {},
+      el("span", { class: "kana-n" }, `${(kinds[k] / total * 100).toFixed(2)}%`),
+      `${name}　${kinds[k].toLocaleString("en-US")} 個`))),
   ];
 }
 
