@@ -402,3 +402,47 @@ main { padding: 12px 16px 96px; max-width: 760px; margin: 0 auto; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; font-size: 15px; }
 .setting-select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
   border-radius: 8px; padding: 6px 8px; }
+
+/* 聽寫 (dictation): blanked words, the words to choose from under the line being played */
+.dict-fill { display: none; }
+.dictation .w.blank .wt, .dictation .w.blank .wr, .dictation .w.blank .gl { display: none; }
+.dictation .w.blank .dict-fill { display: inline-block; min-width: 2.6em; min-height: 1.2em; margin: 0 2px; padding: 0 4px;
+  border-bottom: 2px dashed var(--accent); text-align: center; line-height: 1.5; vertical-align: baseline; }
+.dictation .w.blank.filled .dict-fill { border-bottom-style: solid; }
+.dictation .w.blank.ok .dict-fill { border-color: var(--pred); color: var(--pred); }
+.dictation .w.blank.bad .dict-fill { border-color: #dc2626; color: #dc2626; animation: dict-shake .3s; }
+@keyframes dict-shake { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+/* the romaji line would give the blanks away until the line is done (word-by-word mode keeps the others' romaji) */
+.dictation .line.has-blanks:not(.dict-done) .line-romaji { visibility: hidden; }
+.dict-bank { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); cursor: default; }
+.dict-words { display: flex; flex-wrap: wrap; gap: 6px; }
+.dict-word { display: inline-flex; flex-direction: column; align-items: center; padding: 4px 12px; min-width: 44px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); cursor: pointer;
+  font: inherit; touch-action: manipulation; }
+.dict-word:disabled { opacity: .3; cursor: default; }
+.dict-jp { font-size: calc(20px * var(--fs, 1)); line-height: 1.9; }
+.dict-jp rt { font-size: 10px; color: var(--muted); }
+.hide-ruby .dict-jp rt { visibility: hidden; }
+.dict-ro { font-size: 11px; color: var(--muted); }
+.hide-romaji .dict-ro { display: none; }
+.dict-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+.dict-actions .small-chip { margin-left: 0; }
+.dict-ok { color: var(--pred); font-weight: 600; }
+
+/* 五十音卡 and 自動播放 (also used by the word cards) */
+.kana-cards { position: fixed; inset: 0; z-index: 50; background: var(--bg); overflow-y: auto; display: flex;
+  justify-content: center; padding: 12px 16px calc(16px + env(safe-area-inset-bottom)); }
+.kana-card-wrap { width: min(520px, 100%); display: flex; flex-direction: column; gap: 12px; }
+.kana-card-head { display: flex; align-items: center; justify-content: space-between; }
+.kana-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 24px 12px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--surface); color: var(--text); cursor: pointer; font: inherit; }
+.kana-card-h { font-size: 120px; line-height: 1.1; }
+.kana-card-k { font-size: 48px; line-height: 1.2; color: var(--muted); }
+.kana-card-r { font-size: 28px; color: var(--accent); }
+.kana-card-n { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.kana-card-row { display: flex; gap: 8px; }
+.kana-card-row > button { flex: 1; }
+.auto-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.auto-label { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; color: var(--muted); }
+.auto-sec { width: 56px; font-size: 15px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg); color: var(--text); }

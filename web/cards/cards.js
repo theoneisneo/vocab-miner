@@ -1,6 +1,7 @@
 /* Optional feature: word cards and a quiz from all the words of a data file (Japanese), not song by song.
  *
- *   cards  kanji / kana / romaji / 🔊 / Chinese, with the words that share the first or last part
+ *   cards  kanji / kana / romaji / 🔊 / Chinese, with the words that share the first or last part; 自動播放 turns
+ *          to the next card every few seconds (and says it)
  *   quiz   20 questions: pick the Chinese meaning out of 5; the wrong choices come from those related words
  *          first. Results and wrongly answered words are kept on this device until "重計測驗結果".
  *
@@ -201,6 +202,7 @@ function pickFrequent(deck) {
 // ---------- full screen panel ----------
 
 let panel = null;
+const auto = { on: false, timer: null };     // 自動播放 in the card browser: the next card every few seconds
 function openPanel() {
   closePanel();
   panel = api.el("div", { class: "cards-panel", role: "dialog", "aria-modal": "true" });
@@ -209,6 +211,8 @@ function openPanel() {
   return panel;
 }
 function closePanel() {
+  clearTimeout(auto.timer);
+  auto.on = false;
   panel?.remove();
   panel = null;
   document.body.classList.remove("cards-open");
@@ -284,12 +288,18 @@ function examples(deck, w, leave = () => true) {
 
 // ---------- 1. cards ----------
 
-function openBrowser(deck, words, i, back = []) {
+function openBrowser(deck, words, i, back = [], say = false) {
   const el = api.el;
   const p = panel || openPanel();
   const w = words[i];
-  const go = (j) => openBrowser(deck, words, (j + words.length) % words.length, back);
-  const open = (x) => openBrowser(deck, [x], 0, [...back, { words, i }]);
+  clearTimeout(auto.timer);
+  const go = (j) => openBrowser(deck, words, (j + words.length) % words.length, back, auto.on && api.autoSay);
+  const open = (x) => { auto.on = false; openBrowser(deck, [x], 0, [...back, { words, i }]); };
+  // an app from before 自動播放 has no autoRow: the cards still work, without it
+  const autoRow = words.length > 1 && api.autoRow
+    ? api.autoRow(auto.on, () => { auto.on = !auto.on; openBrowser(deck, words, i, back, auto.on && api.autoSay); },
+      () => openBrowser(deck, words, i, back))
+    : null;
   p.replaceChildren(el("div", { class: "cards-card" },
     head(`單字卡 ${words.length > 1 ? `${i + 1} / ${words.length}` : ""}`, closePanel),
     back.length ? el("button", { class: "link-btn", onclick: () => {
@@ -301,8 +311,11 @@ function openBrowser(deck, words, i, back = []) {
     words.length > 1 ? el("div", { class: "cards-row" },
       el("button", { class: "secondary", onclick: () => go(i - 1) }, "‹ 上一張"),
       el("button", { class: "primary", onclick: () => go(i + 1) }, "下一張 ›")) : null,
+    autoRow,
     examples(deck, w)));
   p.scrollTop = 0;
+  if (say && api.speakJa) api.speakJa(kanaOf(w));
+  if (auto.on && words.length > 1) auto.timer = setTimeout(() => { if (panel === p) go(i + 1); }, api.autoSec * 1000);
   listenKeys((ev) => {
     if (ev.key === "ArrowRight" && words.length > 1) go(i + 1);
     else if (ev.key === "ArrowLeft" && words.length > 1) go(i - 1);

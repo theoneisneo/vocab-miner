@@ -57,8 +57,11 @@ const prefs = Object.assign({ ruby: true, romaji: true, tr: true, gloss: false, 
   loopGap: 0.5,      // 單句重複: seconds of silence before the line starts again (kept per device, like the rest)
   loopTail: 0,       // 單句重複: seconds played past the line's end, for a last sound that runs on
   fontScale: 1,      // size of the lines' text (per device: a laptop may want it bigger than a phone)
-  karaoke: false,   // experimental: light the line being sung piece by piece (播放設定)
-  tapLead: 0.3 },    // 對時: seconds a tap is moved back, since it always comes after the sound
+  karaoke: false,    // experimental: light the line being sung piece by piece (播放設定)
+  tapLead: 0.3,      // 對時: seconds a tap is moved back, since it always comes after the sound
+  dictation: false,  // 聽寫: words left out of each line, put back from a few words below it
+  autoSec: 5,        // 單字卡／五十音卡 自動播放: seconds per card
+  autoSay: true },   // ... and say each card as it comes
   safeJson(localStorageGet(PREFS_KEY)));
 // a song side by side (player and controls left, lines right): the same query as in app.css
 const WIDE_QUERY = "(min-width: 900px) and (orientation: landscape)";
@@ -99,7 +102,9 @@ const FEATURES = { create: true,     // web/create/: create a song in the browse
 /** The only interface optional features get to the app. */
 function featureApi() {
   return {
-    el, toast, dialog, askAI, loadYouTubeApi, validate, isKnown, exampleLine, speakJa,
+    el, toast, dialog, askAI, loadYouTubeApi, validate, isKnown, exampleLine, speakJa, autoRow,
+    get autoSay() { return prefs.autoSay !== false; },
+    get autoSec() { return autoSeconds(); },
     get datasets() { return datasets; },
     async saveDataset(id, d) { datasets.set(id, d); await saveDatasets(); },
     openDoc(dsId, docId) { location.hash = `#/doc/${encodeURIComponent(dsId)}/${encodeURIComponent(docId)}`; route(); },
@@ -557,6 +562,76 @@ function speakJa(text, rate = 1) {
   speechSynthesis.speak(u);
 }
 
+// ---------- 自動播放 for cards (五十音卡, 單字卡): the next card every few seconds ----------
+const autoSeconds = () => Math.min(60, Math.max(1, Number(prefs.autoSec) || 5));
+
+/** ▶ 自動播放 / ⏸ 停止, the seconds per card and 唸出來 (kept per device). onToggle() switches it; onChange()
+ * is called when the seconds change, to start the wait again. */
+function autoRow(on, onToggle, onChange = () => {}) {
+  const sec = el("input", { type: "number", class: "auto-sec", min: "1", max: "60", step: "1", value: String(autoSeconds()),
+    "aria-label": "每張卡的秒數" });
+  sec.addEventListener("change", () => {
+    const v = Math.round(Number(sec.value));
+    if (Number.isFinite(v) && v >= 1 && v <= 60) { prefs.autoSec = v; savePrefs(); onChange(); }
+    sec.value = String(autoSeconds());
+  });
+  const say = el("input", { type: "checkbox", checked: prefs.autoSay !== false });
+  say.addEventListener("change", () => { prefs.autoSay = say.checked; savePrefs(); });
+  return el("div", { class: "auto-row" },
+    el("button", { class: on ? "primary" : "secondary", onclick: onToggle }, on ? "⏸ 停止" : "▶ 自動播放"),
+    el("label", { class: "auto-label" }, "每", sec, "秒換一張"),
+    el("label", { class: "auto-label" }, say, "唸出來"));
+}
+
+/** 五十音卡: one kana at a time, big, with its romaji and count; ‹ › or 自動播放. */
+function openKanaCards(ds) {
+  const { plain, total } = kanaCounts(ds);
+  const table = KANA_ROWS.flatMap(([, kana, roma]) => {
+    const r = roma.split(" ");
+    return [...kana].map((h, c) => [h, r[c]]).filter(([h]) => h !== " ");
+  });
+  let order = table, i = 0, on = false, random = false, timer = null;
+  const box = el("div", { class: "kana-cards", role: "dialog", "aria-modal": "true", "aria-label": "五十音卡" });
+  const close = () => { clearTimeout(timer); box.remove(); document.removeEventListener("keydown", onKey); };
+  const go = (d) => { i = (i + d + order.length) % order.length; show(on && prefs.autoSay !== false); };
+  const onKey = (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === "Escape") close();
+    else if (ev.key === "ArrowRight") go(1);
+    else if (ev.key === "ArrowLeft") go(-1);
+  };
+  function show(say) {
+    clearTimeout(timer);
+    const [h, r] = order[i];
+    const n = plain.get(h) || 0;
+    box.replaceChildren(el("div", { class: "kana-card-wrap" },
+      el("div", { class: "kana-card-head" },
+        el("strong", {}, `五十音卡 ${i + 1} / ${order.length}`),
+        el("button", { class: "icon-btn", "aria-label": "關閉", onclick: close }, "✕")),
+      el("button", { class: "kana-card", "aria-label": `${h} ${r}，點一下發音`, onclick: () => sayKana(h) },
+        el("span", { class: "kana-card-h" }, h),
+        el("span", { class: "kana-card-k" }, String.fromCodePoint(h.codePointAt(0) + 0x60)),
+        el("span", { class: "kana-card-r" }, r),
+        el("span", { class: "kana-card-n" }, `出現 ${n.toLocaleString("en-US")} 次（${(n / total * 100).toFixed(2)}%）`)),
+      el("div", { class: "kana-card-row" },
+        el("button", { class: "secondary", onclick: () => go(-1) }, "‹ 上一個"),
+        el("button", { class: "primary", onclick: () => go(1) }, "下一個 ›")),
+      autoRow(on, () => { on = !on; show(on && prefs.autoSay !== false); }, () => show(false)),
+      el("label", { class: "auto-label" }, el("input", { type: "checkbox", checked: random, onchange: (ev) => {
+        random = ev.target.checked;
+        const cur = order[i];
+        order = random ? shuffled(table) : table;
+        i = Math.max(0, order.indexOf(cur));
+        show(false);
+      } }), "隨機順序")));
+    if (say) sayKana(h);
+    if (on) timer = setTimeout(() => { if (box.isConnected) go(1); }, autoSeconds() * 1000);
+  }
+  document.body.append(box);
+  document.addEventListener("keydown", onKey);
+  show(false);
+}
+
 function renderKana(ds) {
   const { plain, kinds, total } = kanaCounts(ds);
   const digits = Math.max(...plain.values(), 0).toLocaleString("en-US").length;
@@ -587,6 +662,7 @@ function renderKana(ds) {
   const share = (k) => (kinds[k] / total * 100).toFixed(2);
   return [
     el("p", { class: "hint" }, `點假名聽發音。數字是這份資料的歌詞讀音裡，每個音出現的頻率和次數（平假名、片假名合併，共 ${total.toLocaleString("en-US")} 個假名）。`),
+    el("button", { class: "secondary", onclick: () => openKanaCards(ds) }, "五十音卡（可自動播放）"),
     grid,
     el("p", { class: "hint kana-foot" }, `清音 ${share("plain")}%・濁音 ${share("dakuten")}%・小字（拗音、促音）${share("small")}%・`
       + `長音 ${share("long")}%・半濁音 ${share("handakuten")}%`),
@@ -761,7 +837,8 @@ async function renderDoc(dsId, ds, orig, startAt = null) {
       toggle.setAttribute("aria-expanded", String(prefs.showDisplay));
     });
     stick.append(el("div", { class: "toolbar play-row" },
-      chip("單句重複", "loop", () => { loopLine = prefs.loop ? currentLine : -1; }), rateBtn, chip("跟隨", "follow"), toggle));
+      chip("單句重複", "loop", () => { loopLine = prefs.loop ? currentLine : -1; }), rateBtn, chip("跟隨", "follow"),
+      chip("聽寫", "dictation", () => (prefs.dictation ? dictPrepare(doc, ol) : dictClear())), toggle));
   }
   stick.append(displayRow);
   stick.append(data.lang === "en"
@@ -799,6 +876,8 @@ async function renderDoc(dsId, ds, orig, startAt = null) {
   root.append(ol);
   view.append(root);
   editCtx = { dsId, ds, orig, doc, root, ol };
+  dict = null;
+  if (prefs.dictation) dictPrepare(doc, ol);
   showEditing();
   showBookmark();
   pendingLine = -1;
@@ -828,6 +907,7 @@ function applyPrefClasses(root) {
   root.classList.toggle("loop-on", !!prefs.loop);      // bookmarks are for practising several lines in a row
   root.style.setProperty("--fs", String(prefs.fontScale || 1));
   root.classList.toggle("karaoke", !!prefs.karaoke);
+  root.classList.toggle("dictation", !!prefs.dictation);
 }
 
 const FONT_SCALES = [0.8, 0.9, 1, 1.15, 1.3, 1.5, 1.75];
@@ -1122,6 +1202,8 @@ function refreshLines() {
   loopLine = -1;
   ol.replaceChildren(...doc.lines.map((line, i) => renderLine(doc, line, i)));
   if (currentLine >= 0) ol.querySelector(`.line[data-i="${currentLine}"]`)?.classList.add("current");
+  dict = null;
+  if (prefs.dictation) dictPrepare(doc, ol);
   showEditing();
   showBookmark();
 }
@@ -1547,6 +1629,9 @@ function playLine(doc, i) {
   clearTimeout(loopWait);
   loopWait = null;
   player.seek(line.start);
+  const st = dict?.lines.get(i);
+  if (st) st.paused = false;                          // played again: stop at its end again while not filled
+  if (dict) dictLine = st ? i : -1;                   // the line tapped is the one to fill now
   player.play();
   setCurrent(i);
   if (prefs.loop) loopLine = i;
@@ -1587,6 +1672,7 @@ function startTicker(doc) {
     if (!player || !player.ready()) return;
     if (pendingLine >= 0) { const i = pendingLine; pendingLine = -1; playLine(doc, i); return; }
     const t = player.time();
+    if (prefs.dictation && dictHold(doc, t)) return;
     if (prefs.loop && loopLine >= 0) {
       const l = doc.lines[loopLine];
       const end = (l.end ?? (l.start + 6)) + (prefs.loopTail || 0);
@@ -1610,6 +1696,184 @@ function startTicker(doc) {
   }, 150);
 }
 function stopTicker() { clearInterval(ticker); ticker = null; }
+
+// ---------- 聽寫 (word arrangement): words of each line left out; put them back from the words below ----------
+// prefs.dictation turns it on (a chip in the song's toolbar). In each line 1-3 content words are blanked out; the
+// line being played shows those words, and one or two from other lines, below it, and playback stops at the end
+// of the line until its blanks are filled. Tap a word to put it in the first empty blank, tap a filled blank to
+// take it back; once every blank is filled, right words turn green and wrong ones go back after a moment.
+let dict = null;                 // {doc, ol, lines: Map(i -> {blanks: [{block, answer, fill, got, ok}], words, done, paused})}
+let dictLine = -1;               // the line whose blanks playback waits for
+const DICT_TEXT = /[぀-ヿ㐀-鿿豈-﫿A-Za-z0-9]/;
+
+const shuffled = (a) => {
+  const b = a.slice();
+  for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; }
+  return b;
+};
+
+/** Blank out words in every line of the song (the same blanks until the lines are drawn again). */
+function dictPrepare(doc, ol) {
+  dict = { doc, ol, lines: new Map() };
+  dictLine = -1;
+  for (const li of ol.querySelectorAll(".line")) {
+    const i = Number(li.dataset.i);
+    const blocks = [...li.querySelectorAll(".line-jp .w[data-w]:not(.grammar):not(.plain)")]
+      .filter((b) => DICT_TEXT.test(b.querySelector(".wt")?.textContent || ""));
+    if (!blocks.length) continue;
+    const chosen = new Set(shuffled(blocks).slice(0, blocks.length <= 2 ? 1 : blocks.length <= 5 ? 2 : 3));
+    const blanks = blocks.filter((b) => chosen.has(b)).map((block) => {
+      const fill = el("span", { class: "dict-fill" });
+      block.classList.add("blank");
+      block.prepend(fill);
+      return { block, answer: block.querySelector(".wt").textContent, fill, got: null, ok: false };
+    });
+    li.classList.add("has-blanks");
+    // a tap on a blank takes its word back (it does not open the word or play the line)
+    li.addEventListener("click", (ev) => {
+      const b = ev.target.closest?.(".w.blank");
+      if (!b || !prefs.dictation || !dict) return;
+      ev.stopPropagation();
+      const st = dict.lines.get(i);
+      const k = st ? st.blanks.findIndex((x) => x.block === b) : -1;
+      if (k >= 0 && !st.done && st.blanks[k].got && !st.blanks[k].ok) { dictSet(st, k, null); dictBank(i); }
+    }, true);
+    dict.lines.set(i, { blanks, words: null, done: false, paused: false });
+  }
+  if (currentLine >= 0) dictCurrent(currentLine);
+}
+
+/** Dictation off: the lines as they were. */
+function dictClear() {
+  if (!dict) return;
+  for (const li of dict.ol.querySelectorAll(".line")) {
+    li.classList.remove("has-blanks", "dict-done");
+    li.querySelector(".dict-bank")?.remove();
+  }
+  for (const b of dict.ol.querySelectorAll(".w.blank")) {
+    b.classList.remove("blank", "filled", "ok", "bad");
+    b.querySelector(".dict-fill")?.remove();
+  }
+  dict = null;
+  dictLine = -1;
+}
+
+/** The line being played changed: it is the one to fill now (when it has blanks). */
+function dictCurrent(i) {
+  if (!dict || !dict.lines.has(i)) return;
+  // the ticker moves to the next line a moment early: the line before still waits to stop at its end
+  const st = dict.lines.get(dictLine);
+  if (i === dictLine + 1 && st && !st.done && !st.paused) return;
+  dictLine = i;
+  dictBank(i);
+}
+
+/** Put a word in blank k (null: empty it). */
+function dictSet(st, k, word) {
+  const b = st.blanks[k];
+  b.got = word;
+  b.fill.replaceChildren(...(word ? word.nodes.map((n) => n.cloneNode(true)) : []));
+  b.block.classList.toggle("filled", !!word);
+}
+
+/** The words to choose from for line i: its blanks' words and one or two from the song's other blanks. */
+function dictWords(i) {
+  const st = dict.lines.get(i);
+  if (st.words) return st.words;
+  const word = (b) => ({ text: b.answer, nodes: [...b.block.querySelector(".wt").childNodes],
+    roma: b.block.querySelector(".wr")?.textContent || "" });
+  const mine = st.blanks.map(word);
+  const taken = new Set(mine.map((w) => w.text));
+  const others = [];
+  for (const [k, s] of shuffled([...dict.lines.entries()])) {
+    if (k === i) continue;
+    for (const b of s.blanks) if (!taken.has(b.answer)) { taken.add(b.answer); others.push(word(b)); }
+  }
+  st.words = shuffled([...mine, ...others.slice(0, mine.length > 1 ? 2 : 1)]);
+  return st.words;
+}
+
+/** The words to choose from, under line i (only under the line being played). */
+function dictBank(i) {
+  if (!dict) return;
+  for (const b of dict.ol.querySelectorAll(".dict-bank")) if (Number(b.closest(".line")?.dataset.i) !== i) b.remove();
+  const st = dict.lines.get(i);
+  const li = dict.ol.querySelector(`.line[data-i="${i}"]`);
+  if (!st || !li) return;
+  const used = new Set(st.blanks.map((b) => b.got).filter((w) => w));
+  const tap = (fn) => (ev) => { ev.stopPropagation(); fn(); };
+  const chips = st.done ? null : el("div", { class: "dict-words" }, dictWords(i).map((w) => el("button", {
+    class: "dict-word", disabled: used.has(w), onclick: tap(() => dictPick(i, w)) },
+  el("span", { class: "dict-jp" }, ...w.nodes.map((n) => n.cloneNode(true))),
+  w.roma ? el("span", { class: "dict-ro" }, w.roma) : null)));
+  const next = st.done && dict.doc.lines[i + 1]
+    ? el("button", { class: "chip small-chip", onclick: tap(() => playLine(dict.doc, i + 1)) }, "下一句 ›") : null;
+  const bank = el("div", { class: "dict-bank", onclick: (ev) => ev.stopPropagation() },
+    st.done ? el("span", { class: "dict-ok" }, "✓ 完成") : chips,
+    el("div", { class: "dict-actions" },
+      el("button", { class: "chip small-chip", onclick: tap(() => playLine(dict.doc, i)) }, "↻ 再聽一次"),
+      st.done ? null : el("button", { class: "chip small-chip", onclick: tap(() => dictReveal(i)) }, "看答案"),
+      next));
+  const old = li.querySelector(".dict-bank");
+  if (old) old.replaceWith(bank); else li.append(bank);
+}
+
+function dictPick(i, w) {
+  const st = dict.lines.get(i);
+  const k = st.blanks.findIndex((b) => !b.got);
+  if (k < 0) return;
+  dictSet(st, k, w);
+  if (st.blanks.every((b) => b.got)) {
+    for (const b of st.blanks) {
+      b.ok = b.got.text === b.answer;
+      b.block.classList.toggle("ok", b.ok);
+      b.block.classList.toggle("bad", !b.ok);
+    }
+    if (st.blanks.every((b) => b.ok)) return dictDone(i);
+    setTimeout(() => {                                     // the wrong words go back to the bank
+      if (!dict || dict.lines.get(i) !== st) return;
+      st.blanks.forEach((b, n) => { if (!b.ok) { b.block.classList.remove("bad"); dictSet(st, n, null); } });
+      dictBank(i);
+    }, 900);
+  }
+  dictBank(i);
+}
+
+function dictReveal(i) {
+  const st = dict.lines.get(i);
+  const words = dictWords(i);
+  st.blanks.forEach((b, n) => {
+    dictSet(st, n, words.find((w) => w.text === b.answer));
+    b.ok = true;
+    b.block.classList.remove("bad");
+    b.block.classList.add("ok");
+  });
+  dictDone(i);
+}
+
+function dictDone(i) {
+  const st = dict.lines.get(i);
+  st.done = true;
+  dict.ol.querySelector(`.line[data-i="${i}"]`)?.classList.add("dict-done");
+  dictBank(i);
+  // playback stopped at the end of this line for it: go on with the song
+  if (st.paused && player && player.ready() && player.paused()) { st.paused = false; player.play(); }
+}
+
+/** Ticker: stop at the end of the line being filled while it has empty blanks. True when it paused. */
+function dictHold(doc, t) {
+  if (!dict || dict.doc !== doc || dictLine < 0) return false;
+  const st = dict.lines.get(dictLine);
+  if (!st || st.done || st.paused) return false;
+  const line = doc.lines[dictLine], next = doc.lines[dictLine + 1];
+  if (typeof line.start !== "number") return false;
+  const end = typeof line.end === "number" ? line.end : typeof next?.start === "number" ? next.start : line.start + 6;
+  if (t < end - 0.1 || t > end + 1.5) return false;        // far past it: the song was moved on by hand
+  st.paused = true;
+  player.pause();
+  if (currentLine !== dictLine) setCurrent(dictLine);
+  return true;
+}
 
 // ---------- word-by-word highlight (experimental, 播放設定) ----------
 // seg[k][4], when present, is the time a piece was heard (vm web, from speech recognition); the other pieces get
@@ -1663,6 +1927,7 @@ function setCurrent(i) {
   if (!li) return;
   li.classList.add("current");
   if (prefs.follow) followLine(li);
+  if (prefs.dictation) dictCurrent(i);
 }
 
 /** Keep the current line in the upper third of the area below the sticky header, player and toolbar. */
