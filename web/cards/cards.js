@@ -264,23 +264,28 @@ function related(deck, w, open) {
 const EXAMPLES = 3;
 
 /** The lyric lines a word appears in (EXAMPLES first, the rest on request); a line opens its song there.
- * `leave` is asked before leaving (e.g. in the middle of a quiz). */
-function examples(deck, w, leave = () => true) {
+ * `newTab` (in a quiz): the song opens in a new tab and repeats that line, so the quiz goes on here. */
+function examples(deck, w, newTab = false) {
   const el = api.el;
   const { wi, list } = deck.examples(w);
   if (!list.length) return null;
   const box = el("div", { class: "card-examples" });
   const show = (n) => {
-    box.replaceChildren(el("h3", {}, `歌詞裡的例句（${list.length} 句）`),
+    box.replaceChildren(...[el("h3", {}, `歌詞裡的例句（${list.length} 句）`),
+      newTab ? el("p", { class: "hint" }, "點歌名在新分頁重複播放那句，測驗不會中斷") : null,
       ...list.slice(0, n).map(({ doc, i }) => {
         const ex = api.exampleLine(deck.dsId, deck.ds, doc, i, wi);
-        ex.querySelector(".example-song").addEventListener("click", (ev) => {
-          if (!leave()) return ev.preventDefault();
-          closePanel();
-        });
+        const a = ex.querySelector(".example-song");
+        if (newTab) {
+          a.href += "&loop=1";
+          a.target = "_blank";
+          a.rel = "noopener";
+          a.textContent = a.textContent.replace(/▶$/, "🔁");
+        } else a.addEventListener("click", () => closePanel());
         return ex;
       }),
-      n < list.length ? el("button", { class: "link-btn", onclick: () => show(list.length) }, `顯示全部 ${list.length} 句`) : null);
+      n < list.length ? el("button", { class: "link-btn", onclick: () => show(list.length) }, `顯示全部 ${list.length} 句`) : null]
+      .filter(Boolean));                               // replaceChildren would write a null as the text "null"
   };
   show(EXAMPLES);
   return box;
@@ -381,7 +386,7 @@ function openQuiz(deck, mode, pool, onDone) {
       e.textContent = w.zh;
       e.classList.remove("quiz-hidden");
       after.replaceChildren(related(deck, w, (x) => openPeek(deck, x)) || "",
-        examples(deck, w, () => confirm("離開測驗去聽這首歌？這次的結果不會記錄。")) || "");
+        examples(deck, w, true) || "");
       next.hidden = false;
       next.focus();
     };

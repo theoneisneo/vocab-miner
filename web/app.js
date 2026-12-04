@@ -68,7 +68,13 @@ const WIDE_QUERY = "(min-width: 900px) and (orientation: landscape)";
 function localStorageGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function localStorageSet(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } }
 function safeJson(s) { try { return JSON.parse(s) || {}; } catch { return {}; } }
-function savePrefs() { localStorageSet(PREFS_KEY, JSON.stringify(prefs)); }
+// a tab opened from a quiz's example (?line=n&loop=1) repeats that line: 單句重複 is on in that tab only, the
+// saved setting stays as it was until the chip is pressed there
+let loopThisTab = false;
+function savePrefs() {
+  const keep = loopThisTab ? { ...prefs, loop: !!safeJson(localStorageGet(PREFS_KEY)).loop } : prefs;
+  localStorageSet(PREFS_KEY, JSON.stringify(keep));
+}
 
 // ---------- state ----------
 let datasets = new Map();   // dataset id -> imported data file
@@ -223,11 +229,16 @@ function validate(d) {
 // ---------- routing ----------
 function route() {
   stopPlayer();
-  // #/doc/<data file>/<song>, optionally ?line=<n> (from a word card's example: start at that line)
-  const m = location.hash.match(/^#\/doc\/([^/]+)\/([^?]+)(?:\?line=(\d+))?$/);
+  // #/doc/<data file>/<song>, optionally ?line=<n> (from a word card's example: start at that line), and &loop=1
+  // (from a quiz, in a new tab: repeat that line)
+  const m = location.hash.match(/^#\/doc\/([^/]+)\/([^?]+)(?:\?line=(\d+)(&loop=1)?)?$/);
   if (m) {
     const ds = datasets.get(decodeURIComponent(m[1]));
     const doc = ds && ds.docs.find((d) => d.id === decodeURIComponent(m[2]));
+    if (doc && m[4]) {
+      loopThisTab = true;
+      prefs.loop = true;
+    }
     if (doc) return renderDoc(decodeURIComponent(m[1]), ds, doc, m[3] === undefined ? null : Number(m[3]));
   }
   // #/ds/<data file>: the home page on that data file's tab (the middle part of the breadcrumb)
@@ -849,6 +860,7 @@ async function renderDoc(dsId, ds, orig, startAt = null) {
     class: "chip", "aria-pressed": String(!!prefs[key]),
     onclick: (ev) => {
       prefs[key] = !prefs[key];
+      if (key === "loop") loopThisTab = false;       // pressed by hand: save it as usual
       savePrefs();
       ev.currentTarget.setAttribute("aria-pressed", String(prefs[key]));
       applyPrefClasses(root);
