@@ -1440,14 +1440,32 @@ function romajiLine(line) {
 }
 
 /** A lyric line as an example of word `wi` (word cards): the line word by word, its translation and the song,
- * which opens at that line. */
+ * which opens at that line; then the song's links (Spotify web / app), as on the song page. */
 function exampleLine(dsId, ds, doc, i, wi) {
   const line = doc.lines[i];
+  const links = webLinks(doc.links);
+  const yt = youtubeAppButton(doc, line.start);
   return el("div", { class: "example show-gloss" },
     lineJp(ds, line, null, wi),
     romajiLine(line),
     line.tr ? el("div", { class: "line-tr" }, line.tr) : null,
-    el("a", { class: "example-song", href: `${docRoute(dsId, doc)}?line=${i}` }, `${doc.title} ${fmtTime(line.start)} ▶`));
+    el("a", { class: "example-song", href: `${docRoute(dsId, doc)}?line=${i}` }, `${doc.title} ${fmtTime(line.start)} ▶`),
+    yt || links.length ? el("div", { class: "example-links" }, yt, linkButtons(links)) : null);
+}
+
+/** "YouTube app": the song's video in the YouTube app from `start` seconds (no 單句重複 there, but the app uses
+ * the account signed in on the phone, e.g. Premium). On Android an intent for the app, falling back to the web
+ * page; elsewhere the web link, which the system hands to the app when it is installed. */
+function youtubeAppButton(doc, start) {
+  const id = doc.media?.kind === "youtube" ? doc.media.uri : "";
+  if (!id || !/^[\w-]+$/.test(id)) return null;
+  const t = typeof start === "number" ? Math.max(0, Math.floor(start)) : 0;
+  const web = `https://www.youtube.com/watch?v=${id}${t ? `&t=${t}s` : ""}`;
+  const url = /Android/i.test(navigator.userAgent)
+    ? `intent://www.youtube.com/watch?v=${id}${t ? `&t=${t}` : ""}#Intent;scheme=https;package=com.google.android.youtube;`
+      + `S.browser_fallback_url=${encodeURIComponent(web)};end`
+    : web;
+  return el("a", { class: "chip small-chip song-link", href: url, target: "_blank", rel: "noopener" }, "YouTube app");
 }
 
 function renderLine(doc, line, i) {

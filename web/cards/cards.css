@@ -42,6 +42,8 @@ body.cards-open { overflow: hidden; }
 .example .w { cursor: default; }
 .example .w.marked .wt { background: var(--accent-soft); color: var(--accent); border-radius: 4px; }
 .example-song { display: inline-block; margin-top: 6px; font-size: 13px; color: var(--accent); text-decoration: none; }
+.example-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.example-links .small-chip { margin: 0; }
 
 .quiz-choices { display: flex; flex-direction: column; gap: 8px; }
 .quiz-choice { display: flex; align-items: center; gap: 10px; text-align: left; font: inherit; font-size: 16px;
