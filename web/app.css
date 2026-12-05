@@ -204,6 +204,10 @@ main { padding: 12px 16px 96px; max-width: 760px; margin: 0 auto; }
 .bm-back:hover, .line-pause:hover, .bm-back:active, .line-pause:active { background: var(--accent-soft); }
 .has-bookmark .line.current .bm-back, .line.current .line-pause { display: block; }
 .loop-on .bm-btn, .loop-on .bm-back { display: none !important; }
+/* 只看歌詞: no time, copy, ask or bookmark buttons beside the lines, no bookmark mark */
+.concert .line-side { display: none; }
+.concert .line.bookmarked { box-shadow: none; }
+.concert .line.current.bookmarked { box-shadow: inset 4px 0 0 var(--accent); }
 .line-ex { display: none; margin-top: 4px; font-size: 14px; }
 .show-ex .line-ex { display: block; }
 .line-ex summary { color: var(--accent); cursor: pointer; font-size: 13px; }

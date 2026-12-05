@@ -60,6 +60,7 @@ const prefs = Object.assign({ ruby: true, romaji: true, tr: true, gloss: false, 
   karaoke: false,    // experimental: light the line being sung piece by piece (播放設定)
   tapLead: 0.3,      // 對時: seconds a tap is moved back, since it always comes after the sound
   dictation: false,  // 聽寫: words left out of each line, put back from a few words below it
+  concert: false,    // 只看歌詞: no player and no practice buttons; a tap marks the line being sung, the screen stays on
   autoSec: 5,        // 單字卡／五十音卡 自動播放: seconds per card
   autoSay: true },   // ... and say each card as it comes
   safeJson(localStorageGet(PREFS_KEY)));
@@ -844,6 +845,10 @@ async function renderDoc(dsId, ds, orig, startAt = null) {
   const root = el("div", { class: "doc" });
   applyPrefClasses(root);
 
+  // 只看歌詞 (e.g. reading the lyrics at a concert): the lines and how they are shown, nothing to play
+  const concert = !!prefs.concert;
+  const keep = keepLine;                                  // the line marked before 只看歌詞 was pressed
+  keepLine = -1;
   const local = await kvGet(mediaKey(doc)).catch(() => null);
   if (seq !== renderSeq) return;
   const youtube = doc.media && doc.media.kind === "youtube" ? doc.media.uri : null;
@@ -854,7 +859,7 @@ async function renderDoc(dsId, ds, orig, startAt = null) {
   root.append(side);
   side.append(stick);
   const playerBox = el("div", { class: "player-wrap" });
-  if (local || youtube) stick.append(playerBox);
+  if ((local || youtube) && !concert) stick.append(playerBox);
 
   const chip = (label, key, onToggle) => el("button", {
     class: "chip", "aria-pressed": String(!!prefs[key]),
@@ -877,7 +882,16 @@ async function renderDoc(dsId, ds, orig, startAt = null) {
     if (player) player.setRate(r);
   };
   swipeable(rateBtn, (dir) => applyRate(stepRate(prefs.rate, dir)), () => applyRate(nextRate(prefs.rate)));
-  const playable = !!(local || youtube);
+  const playable = !concert && !!(local || youtube);
+  const concertChip = el("button", { class: "chip", "aria-pressed": String(concert),
+    title: "只看歌詞：不載入影片、收起練習用的按鈕，點句子標出唱到哪裡，螢幕不會自動關閉",
+    onclick: () => {
+      prefs.concert = !prefs.concert;
+      savePrefs();
+      const cur = root.querySelector(".line.current");
+      keepLine = cur ? Number(cur.dataset.i) : -1;
+      route();
+    } }, "只看歌詞");
   // row 1: what you press while singing; row 2: how lines are shown (set once, then fold away)
   const has = (f) => doc.lines.some(f);
   const fontBtn = el("button", { class: "chip rate-chip", "aria-label": "字的大小：左右滑動調整，點一下切換",
@@ -892,6 +906,7 @@ async function renderDoc(dsId, ds, orig, startAt = null) {
   };
   swipeable(fontBtn, (dir) => applyFont(stepFont(prefs.fontScale, dir)), () => applyFont(stepFont(prefs.fontScale, 1, true)));
   const displayRow = el("div", { class: "toolbar display-row" + (playable && !prefs.showDisplay ? " collapsed" : "") },
+    concertChip,                                        // first: a phone's first row is full
     has((l) => l.seg.some((s) => s[1])) ? chip("假名", "ruby") : null, has((l) => l.romaji) ? chip("拼音", "romaji") : null,
     has((l) => l.tr) ? chip("中文", "tr") : null, chip("逐詞", "gloss"), chip("結構", "struct"),
     has((l) => l.ex) ? chip("解說", "ex") : null, fontBtn);
@@ -922,12 +937,12 @@ async function renderDoc(dsId, ds, orig, startAt = null) {
     stick.append(el("div", { class: "transcribed-note" },
       "這首的歌詞是 AI 聽寫的（沒有找到正式歌詞），可能有聽錯的地方，請邊聽邊對照。"));
   }
-  if (doc.untimed) {
+  if (doc.untimed && !concert) {
     stick.append(el("div", { class: "transcribed-note" },
       "無時間軸：這首的歌詞還沒有對上時間，不會跟著影片捲動，點句子也不會跳到那裡。"));
   }
 
-  if (timed) {
+  if (timed && !concert) {
     const pick = () => { $("#media-file").dataset.target = mediaKey(doc); $("#media-file").click(); };
     side.append(el("div", { class: "media-bar" },
       local
@@ -941,13 +956,13 @@ async function renderDoc(dsId, ds, orig, startAt = null) {
   const versions = renderVersions(doc);
   if (versions) side.append(versions);
   const lesson = renderLesson(doc);
-  if (lesson) side.append(lesson);
+  if (lesson && !concert) side.append(lesson);
   const ol = el("ol", { class: "lines" }, doc.lines.map((line, i) => renderLine(doc, line, i)));
   root.append(ol);
   view.append(root);
   editCtx = { dsId, ds, orig, doc, root, ol };
   dict = null;
-  if (prefs.dictation) dictPrepare(doc, ol);
+  if (prefs.dictation && !prefs.concert) dictPrepare(doc, ol);
   showEditing();
   showBookmark();
   pendingLine = -1;
@@ -959,10 +974,12 @@ async function renderDoc(dsId, ds, orig, startAt = null) {
     if (li) {
       li.classList.add("current");
       setTimeout(() => followLine(li, "auto"), 50);          // after layout; a long jump, so no animation
-      if (typeof t === "number") pendingLine = i;
+      if (typeof t === "number" && !concert) pendingLine = i;
     }
-  }
+  } else if (keep >= 0) markLine(ol.querySelector(`.line[data-i="${keep}"]`), "auto");
 
+  keepAwake(concert);
+  if (concert) return;
   if (local) startLocalPlayer(playerBox, local, doc);
   else if (youtube) startYouTube(playerBox, youtube, doc);
 }
@@ -974,11 +991,79 @@ function applyPrefClasses(root) {
   root.classList.toggle("show-gloss", !!prefs.gloss);
   root.classList.toggle("show-struct", !!prefs.struct);
   root.classList.toggle("show-ex", !!prefs.ex);
-  root.classList.toggle("loop-on", !!prefs.loop);      // bookmarks are for practising several lines in a row
+  root.classList.toggle("loop-on", !!prefs.loop && !prefs.concert);      // bookmarks are for practising several lines in a row
   root.style.setProperty("--fs", String(prefs.fontScale || 1));
   root.classList.toggle("karaoke", !!prefs.karaoke);
-  root.classList.toggle("dictation", !!prefs.dictation);
+  root.classList.toggle("dictation", !!prefs.dictation && !prefs.concert);
+  root.classList.toggle("concert", !!prefs.concert);
 }
+
+// ---------- 只看歌詞 ----------
+let keepLine = -1;
+/** 只看歌詞: the line being sung, marked by a tap (there is no player to follow), moved up the screen. */
+function markLine(li, behavior = "smooth") {
+  if (!li) return;
+  for (const o of li.parentElement.querySelectorAll(".line.current")) o.classList.remove("current");
+  li.classList.add("current");
+  followLine(li, behavior);
+}
+/** 只看歌詞: mark the next (dir 1) or previous (-1) line; with none marked, start from the first line in view. */
+function stepLine(dir) {
+  const lines = [...document.querySelectorAll(".doc.concert .line")];
+  if (!lines.length) return;
+  const cur = lines.findIndex((l) => l.classList.contains("current"));
+  let i;
+  if (cur >= 0) i = Math.max(0, Math.min(lines.length - 1, cur + dir));
+  else {
+    const over = document.querySelector(WIDE.matches ? ".topbar" : ".stick");
+    const covered = over ? over.getBoundingClientRect().bottom : 0;
+    i = Math.max(0, lines.findIndex((l) => l.getBoundingClientRect().bottom > covered + 1));
+  }
+  markLine(lines[i]);
+}
+// keys (also a Bluetooth page turner or presenter remote): ↓ → PageDown space = next line, ↑ ← PageUp = previous
+document.addEventListener("keydown", (ev) => {
+  if (ev.ctrlKey || ev.metaKey || ev.altKey || !document.querySelector(".doc.concert")) return;
+  if (ev.target.closest?.("input, textarea, select, [contenteditable]")) return;
+  const dir = { ArrowDown: 1, ArrowRight: 1, PageDown: 1, " ": 1, ArrowUp: -1, ArrowLeft: -1, PageUp: -1 }[ev.key];
+  if (!dir) return;
+  ev.preventDefault();
+  document.activeElement?.blur?.();
+  stepLine(dir);
+});
+// a sideways swipe anywhere on the lines: to the left = next line, to the right = previous (up and down still scroll)
+let swipeFrom = null;
+document.addEventListener("touchstart", (ev) => {
+  const t = ev.touches[0];
+  swipeFrom = ev.touches.length === 1 && document.querySelector(".doc.concert") && !ev.target.closest?.(".toolbar, .sheet")
+    ? { x: t.clientX, y: t.clientY } : null;
+}, { passive: true });
+document.addEventListener("touchend", (ev) => {
+  if (!swipeFrom) return;
+  const t = ev.changedTouches[0];
+  const dx = t.clientX - swipeFrom.x, dy = t.clientY - swipeFrom.y;
+  swipeFrom = null;
+  if (Math.abs(dx) >= 50 && Math.abs(dx) > 2 * Math.abs(dy)) stepLine(dx < 0 ? 1 : -1);
+}, { passive: true });
+/** Keep the screen on while 只看歌詞 is on (Screen Wake Lock; the system lets go when the page is hidden, so it
+ * is asked for again when the page comes back). */
+let wakeLock = null;
+async function keepAwake(on) {
+  if (!on) {
+    const w = wakeLock;
+    wakeLock = null;
+    if (w) w.release().catch(() => {});
+    return;
+  }
+  if (wakeLock || !navigator.wakeLock || document.visibilityState !== "visible") return;
+  try {
+    const w = await navigator.wakeLock.request("screen");
+    if (!document.querySelector(".doc.concert")) { w.release().catch(() => {}); return; }   // left meanwhile
+    wakeLock = w;
+    w.addEventListener("release", () => { if (wakeLock === w) wakeLock = null; });
+  } catch { /* refused (e.g. low battery): the screen goes off as usual */ }
+}
+document.addEventListener("visibilitychange", () => { if (document.querySelector(".doc.concert")) keepAwake(true); });
 
 const FONT_SCALES = [0.8, 0.9, 1, 1.15, 1.3, 1.5, 1.75];
 function fontLabel() { return `‹ 字 ${Math.round((prefs.fontScale || 1) * 100)}% ›`; }
@@ -1273,7 +1358,7 @@ function refreshLines() {
   ol.replaceChildren(...doc.lines.map((line, i) => renderLine(doc, line, i)));
   if (currentLine >= 0) ol.querySelector(`.line[data-i="${currentLine}"]`)?.classList.add("current");
   dict = null;
-  if (prefs.dictation) dictPrepare(doc, ol);
+  if (prefs.dictation && !prefs.concert) dictPrepare(doc, ol);
   showEditing();
   showBookmark();
 }
@@ -1470,7 +1555,8 @@ function youtubeAppButton(doc, start) {
 
 function renderLine(doc, line, i) {
   const wr = Array.isArray(line.wr) ? line.wr : [];
-  const jp = lineJp(data, line, (w, block) => openWord(w, block, doc, i));
+  // 只看歌詞: a tap anywhere on the line (words too) marks it as the line being sung
+  const jp = lineJp(data, line, prefs.concert ? null : (w, block) => openWord(w, block, doc, i));
   const ask = el("button", { class: "ask-btn", "aria-label": "問 AI 這句的翻譯", title: "問 AI 這句的翻譯" }, "?");
   ask.addEventListener("click", (ev) => { ev.stopPropagation(); askAI(linePrompt(doc, i)); });
   // pronunciation: only the line and its romaji, copied; you write what you hear below it in the AI app
@@ -1513,7 +1599,7 @@ function renderLine(doc, line, i) {
     line.tr ? el("div", { class: "line-tr" }, line.tr) : null,
     ex, edit);
   // a tap always plays the line from its start (also the line being played); ⏸ / the space bar pause
-  li.addEventListener("click", () => playLine(doc, i));
+  li.addEventListener("click", () => (prefs.concert ? markLine(li) : playLine(doc, i)));
   return li;
 }
 
@@ -1703,6 +1789,7 @@ function startLocalPlayer(box, file, doc) {
 }
 
 function stopPlayer() {
+  keepAwake(false);
   stopTicker();
   if (player) player.destroy();
   player = null; currentLine = -1; loopLine = -1;
@@ -1748,6 +1835,7 @@ function showPaused() {
 
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== " " || ev.ctrlKey || ev.metaKey || ev.altKey || !document.querySelector(".doc")) return;
+  if (document.querySelector(".doc.concert")) return;     // 只看歌詞: the space bar goes to the next line
   if (ev.target.closest?.("input, textarea, select, [contenteditable]")) return;
   ev.preventDefault();
   document.activeElement?.blur?.();                  // else the space would also press the focused button
