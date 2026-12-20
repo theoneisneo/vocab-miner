@@ -334,11 +334,19 @@ function renderDataset(id, ds) {
     el("div", { class: "section-title" },
       `已學會 ${content.filter(isKnown).length} / ${content.length} 個詞`,
       el("span", { class: "adv" }, ` · 產生於 ${(ds.generated || "").slice(0, 10)}`)),
+    isJapanese(ds) && FEATURES.cards ? renderTodayBox(id, ds) : null,
     el("div", { class: "tabs", role: "tablist" }, tab("all", "全部"), tab("fav", `★ 最愛${favCount ? ` ${favCount}` : ""}`),
       chartInfo(ds) ? tab("kana", chartInfo(ds).chartName) : null, isJapanese(ds) && FEATURES.cards ? tab("cards", "單字卡") : null),
     v.tab === "fav" ? renderFavorites(id, ds)
       : v.tab === "kana" && chartInfo(ds) ? renderChartTab(ds)
       : v.tab === "cards" && isJapanese(ds) && FEATURES.cards ? renderCardsTab(id, ds) : renderAll(id, ds, v));
+}
+
+/** 今日一關 (part of the word cards feature): a short round a day, at the top of the data file. */
+function renderTodayBox(id, ds) {
+  const box = el("div", { class: "today-box" });
+  import("./cards/cards.js").then((m) => m.renderToday(box, featureApi(), id, ds)).catch(() => box.remove());
+  return box;
 }
 
 /** The 單字卡 tab (optional feature, loaded when opened). */

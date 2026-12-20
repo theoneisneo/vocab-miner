@@ -4,6 +4,9 @@
  *          to the next card every few seconds (and says it)
  *   quiz   20 questions: pick the Chinese meaning out of 5; the wrong choices come from those related words
  *          first. Results and wrongly answered words are kept on this device until "重計測驗結果".
+ *   今日一關 a round of a few minutes: 5 new words from the songs you picked (cards, then a quiz with the words due
+ *          for review), and a line of a song with them to listen to. Words met there come back after 1, 3, 7, 14,
+ *          30 days while you answer them right, the next day when not. Kept on this device.
  *
  * "Related": words with kanji share their first / last kanji (okurigana ignored: 歩く → 歩); kana-only words share
  * their first / last two kana (katakana counted as hiragana).
@@ -133,6 +136,7 @@ function save(rec) {
 }
 const inReview = (rec, w) => !!rec.words[w.key]?.review;
 
+/** One answer. Words met in 今日一關 (`intro`) also get the day they are due again. */
 function record(rec, w, right) {
   const r = rec.words[w.key] || (rec.words[w.key] = { right: 0, wrong: 0, streak: 0, review: false });
   if (right) {
@@ -144,6 +148,51 @@ function record(rec, w, right) {
     r.streak = 0;
     r.review = true;
   }
+  if (r.intro) {
+    r.step = right ? Math.min((r.step || 0) + 1, INTERVALS.length) : 0;
+    r.due = addDays(right ? INTERVALS[r.step - 1] : 1);
+  }
+}
+
+// ---------- 今日一關 (this device only) ----------
+
+const TODAY = "vm.today";
+const NEW_PER_ROUND = 5;
+const DUE_PER_ROUND = 5;
+const INTERVALS = [1, 3, 7, 14, 30];      // days to the next review, by right answers in a row
+const dayStr = (d = new Date()) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return dayStr(d); };
+const daysUntil = (s) => Math.round((new Date(`${s}T00:00`) - new Date(`${dayStr()}T00:00`)) / 864e5);
+
+/** {goal: rounds a day, days: {date: rounds done}, targets: {dataset id: {docs: [doc ids], date?}}} */
+function loadToday() {
+  try {
+    const t = JSON.parse(localStorage.getItem(TODAY) || "{}");
+    return { goal: Number(t.goal) > 0 ? Number(t.goal) : 3, days: t.days && typeof t.days === "object" ? t.days : {},
+      targets: t.targets && typeof t.targets === "object" ? t.targets : {} };
+  } catch {
+    return { goal: 3, days: {}, targets: {} };
+  }
+}
+function saveToday(t) {
+  try { localStorage.setItem(TODAY, JSON.stringify(t)); } catch { /* private mode */ }
+}
+
+/** The songs of the target (all when none is picked or they are gone) and their words, in learning order. */
+function targetOf(deck, today) {
+  const docs = new Set((today.targets[deck.dsId]?.docs || []).filter((id) => deck.ds.docs.some((d) => d.id === id)));
+  const inTarget = (w) => (deck.occurs.get(deck.index.get(w)) || []).some((o) => docs.has(o.doc.id));
+  return { docs, words: docs.size ? deck.words.filter(inTarget) : deck.words };
+}
+
+/** The words of the next round: new ones from the target songs, and ones due for review (any song). */
+function roundWords(deck, rec, today) {
+  const now = dayStr();
+  const fresh = targetOf(deck, today).words.filter((w) => !rec.words[w.key]?.intro && !api.isKnown(w));
+  const due = deck.words.filter((w) => rec.words[w.key]?.intro && rec.words[w.key].due <= now && !api.isKnown(w))
+    .sort((a, b) => (rec.words[a.key].due < rec.words[b.key].due ? -1 : 1));
+  return { fresh, due, round: { fresh: fresh.slice(0, NEW_PER_ROUND), due: due.slice(0, DUE_PER_ROUND) } };
 }
 
 // ---------- the 單字卡 tab on the home page ----------
@@ -192,6 +241,130 @@ export function renderCards(box, appApi, dsId, ds) {
           renderCards(box, api, dsId, ds);
           api.toast("已重計測驗結果");
         } }, "重計測驗結果"))));
+}
+
+/** The 今日一關 box at the top of a data file on the home page. */
+export function renderToday(box, appApi, dsId, ds) {
+  api = appApi;
+  ensureCss();
+  const el = api.el;
+  const deck = new Deck(dsId, ds);
+  const rec = load(), today = loadToday();
+  const done = today.days[dayStr()] || 0;
+  const { fresh, due, round } = roundWords(deck, rec, today);
+  const target = today.targets[dsId];
+  const { docs } = targetOf(deck, today);
+  const left = target?.date ? daysUntil(target.date) : null;
+  const again = () => renderToday(box, api, dsId, ds);
+  const empty = !round.fresh.length && !round.due.length;
+  box.replaceChildren(el("section", { class: "today" },
+    el("div", { class: "today-head" },
+      el("h3", {}, "今日一關"),
+      el("span", { class: done >= today.goal ? "today-count done" : "today-count" },
+        `今天 ${done} / ${today.goal} 回合${done >= today.goal ? " ✓" : ""}`)),
+    el("p", { class: "today-info" },
+      `${docs.size ? `目標 ${docs.size} 首` : "全部歌曲"}・新詞還有 ${fresh.length} 個・待複習 ${due.length} 個`,
+      left !== null && left >= 0 ? el("strong", {}, `・距離 ${target.date.slice(5).replace("-", "/")} 還有 ${left} 天`) : null),
+    el("div", { class: "cards-row" },
+      el("button", { class: done >= today.goal ? "secondary" : "primary", disabled: empty,
+        onclick: () => startRound(deck, again) },
+        empty ? "今天沒有要學的詞了" : `${done ? "再一回合" : "開始"}（新詞 ${round.fresh.length}・複習 ${round.due.length}・約 3 分鐘）`),
+      el("button", { class: "secondary today-set", onclick: () => openTargets(deck, again) }, "設定"))));
+}
+
+/** One round: the new words as cards, then a quiz on them and the words due, then a line to listen to. */
+function startRound(deck, onDone) {
+  const rec = load();
+  const { round } = roundWords(deck, rec, loadToday());
+  const quiz = () => openQuiz(deck, "今日一關", shuffle([...round.fresh, ...round.due]), onDone, {
+    size: round.fresh.length + round.due.length,
+    before(r) { for (const w of round.fresh) (r.words[w.key] ||= { right: 0, wrong: 0, streak: 0, review: false }).intro = dayStr(); },
+    after() { const t = loadToday(); t.days[dayStr()] = (t.days[dayStr()] || 0) + 1; saveToday(t); },
+    again: () => startRound(deck, onDone),
+    extra: () => listenLine(deck, [...round.fresh, ...round.due]),
+  });
+  if (round.fresh.length) newCards(deck, round.fresh, 0, quiz);
+  else quiz();
+}
+
+/** The new words of a round, one card each; the last one leads to the quiz. */
+function newCards(deck, words, i, next) {
+  const el = api.el;
+  const p = panel || openPanel();
+  const w = words[i];
+  const last = i === words.length - 1;
+  p.replaceChildren(el("div", { class: "cards-card" },
+    head(`今日一關・新詞 ${i + 1} / ${words.length}`, () => { if (confirm("結束這一回合？")) closePanel(); }),
+    el("div", { class: "card" }, ...cardFace(w), el("div", { class: "card-e" }, w.zh)),
+    el("div", { class: "cards-row" },
+      el("button", { class: "secondary", disabled: i === 0, onclick: () => newCards(deck, words, i - 1, next) }, "‹ 上一個"),
+      el("button", { class: "primary", onclick: () => (last ? next() : newCards(deck, words, i + 1, next)) },
+        last ? "小測驗 ›" : "下一個 ›")),
+    examples(deck, w, true)));                     // a song opens in a new tab, so the round goes on here
+  p.scrollTop = 0;
+  if (api.autoSay && api.speakJa) api.speakJa(kanaOf(w));
+  listenKeys((ev) => {
+    if (ev.key === "ArrowRight" || ev.key === "Enter") (last ? next() : newCards(deck, words, i + 1, next));
+    else if (ev.key === "ArrowLeft" && i > 0) newCards(deck, words, i - 1, next);
+  });
+}
+
+/** A line of the target songs with the most of these words (then the fewest other unknown words) to end on. */
+function listenLine(deck, words) {
+  const el = api.el;
+  const { docs } = targetOf(deck, loadToday());
+  const want = new Set(words.map((w) => deck.index.get(w)));
+  let best = null;
+  for (const doc of deck.ds.docs) {
+    if (docs.size && !docs.has(doc.id)) continue;
+    doc.lines.forEach((l, i) => {
+      const ids = new Set(l.seg.map((s) => s[2]).filter((x) => x !== null && x !== undefined));
+      const hit = [...ids].filter((x) => want.has(x));
+      if (!hit.length || l.start === null || l.start === undefined) return;
+      const other = [...ids].filter((x) => !want.has(x) && !deck.ds.words[x]?.grammar && !api.isKnown(deck.ds.words[x])).length;
+      const score = hit.length * 10 - other;
+      if (!best || score > best.score) best = { doc, i, wi: hit[0], score };
+    });
+  }
+  if (!best) return null;
+  const ex = api.exampleLine(deck.dsId, deck.ds, best.doc, best.i, best.wi);
+  ex.querySelector(".example-song").addEventListener("click", () => closePanel());
+  return el("div", { class: "card-examples" }, el("h3", {}, "最後聽一句（點歌名會從這句開始播）"), ex);
+}
+
+/** 設定: which songs the new words come from, the date to be ready by, and rounds a day. */
+function openTargets(deck, onDone) {
+  const el = api.el;
+  const today = loadToday();
+  const cur = today.targets[deck.dsId] || { docs: [] };
+  const picked = new Set(cur.docs);
+  const boxes = deck.ds.docs.map((d) => {
+    const c = el("input", { type: "checkbox", checked: picked.has(d.id) });
+    c.addEventListener("change", () => (c.checked ? picked.add(d.id) : picked.delete(d.id)));
+    return { c, d };
+  });
+  const date = el("input", { type: "date", class: "today-date", value: cur.date || "" });
+  const goal = el("input", { type: "number", class: "auto-sec", min: "1", max: "20", value: String(today.goal) });
+  const setAll = (on) => boxes.forEach(({ c, d }) => { c.checked = on; if (on) picked.add(d.id); else picked.delete(d.id); });
+  const p = openPanel();
+  p.replaceChildren(el("div", { class: "cards-card" },
+    head("今日一關：設定", () => { closePanel(); onDone(); }),
+    el("p", { class: "hint" }, "新詞只從勾選的歌裡挑（依學習順序）；都不勾就是全部歌曲。複習的詞不限歌曲。"),
+    el("div", { class: "cards-row" },
+      el("button", { class: "chip small-chip", onclick: () => setAll(true) }, "全選"),
+      el("button", { class: "chip small-chip", onclick: () => setAll(false) }, "全不選")),
+    el("div", { class: "today-songs" }, boxes.map(({ c, d }) => el("label", { class: "today-song" }, c, d.title))),
+    el("label", { class: "auto-label" }, "目標日期（例如演唱會，可不填）", date),
+    el("label", { class: "auto-label" }, "每天", goal, "回合"),
+    el("button", { class: "primary", onclick: () => {
+      const t = loadToday();
+      t.targets[deck.dsId] = { docs: [...picked], ...(date.value ? { date: date.value } : {}) };
+      const g = Math.round(Number(goal.value));
+      if (g >= 1 && g <= 20) t.goal = g;
+      saveToday(t);
+      closePanel();
+      onDone();
+    } }, "儲存")));
 }
 
 function pickFrequent(deck) {
@@ -357,8 +530,10 @@ function distractors(deck, w) {
   return out;
 }
 
-function openQuiz(deck, mode, pool, onDone) {
-  const questions = pool.slice(0, QUIZ_SIZE);
+/** opts (今日一關): size, before(rec) / after() around recording, again() for the next round, extra() below the
+ * result. */
+function openQuiz(deck, mode, pool, onDone, opts = {}) {
+  const questions = pool.slice(0, opts.size || QUIZ_SIZE);
   if (!questions.length) return api.toast("沒有可以考的詞");
   const answers = [];
   openPanel();
@@ -403,21 +578,28 @@ function openQuiz(deck, mode, pool, onDone) {
   const finish = () => {
     const el = api.el;
     const rec = load();
+    opts.before?.(rec);
     for (const a of answers) record(rec, a.w, a.right);
     const ok = answers.filter((a) => a.right).length;
     rec.tests.push({ at: new Date().toISOString(), mode, n: answers.length, ok });
     save(rec);
+    opts.after?.();
     const wrong = answers.filter((a) => !a.right);
     panel.replaceChildren(el("div", { class: "cards-card" },
       head("測驗結果", () => { closePanel(); onDone(); }),
       el("p", { class: "quiz-score" }, `${ok} / ${answers.length}（${Math.round(ok / answers.length * 100)}%）`),
-      wrong.length ? el("div", {}, el("h3", {}, "答錯的詞（已加進答錯複習）"),
+      wrong.length ? el("div", {}, el("h3", {}, opts.again ? "答錯的詞（明天再複習）" : "答錯的詞（已加進答錯複習）"),
         el("ul", { class: "quiz-wrong" }, wrong.map(({ w }) => el("li", {},
           el("b", {}, w.lemma), hasKanji(w) ? `（${kanaOf(w)}）` : "", `　${w.zh}`))))
         : el("p", {}, "全部答對！"),
-      el("div", { class: "cards-row" },
-        el("button", { class: "secondary", onclick: () => { closePanel(); onDone(); } }, "回到單字卡"),
-        el("button", { class: "primary", onclick: () => openQuiz(deck, mode, shuffle(pool), onDone) }, "再考一次"))));
+      opts.extra?.() || null,
+      opts.again
+        ? el("div", { class: "cards-row" },
+          el("button", { class: "secondary", onclick: () => { closePanel(); onDone(); } }, "完成"),
+          el("button", { class: "primary", onclick: () => opts.again() }, "再一回合"))
+        : el("div", { class: "cards-row" },
+          el("button", { class: "secondary", onclick: () => { closePanel(); onDone(); } }, "回到單字卡"),
+          el("button", { class: "primary", onclick: () => openQuiz(deck, mode, shuffle(pool), onDone) }, "再考一次"))));
     listenKeys((ev) => { if (ev.key === "Escape") { closePanel(); onDone(); } });
   };
   ask(0);
