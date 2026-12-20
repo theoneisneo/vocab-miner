@@ -7,6 +7,8 @@
  *   今日一關 a round of a few minutes: 5 new words from the songs you picked (cards, then a quiz with the words due
  *          for review), and a line of a song with them to listen to. Words met there come back after 1, 3, 7, 14,
  *          30 days while you answer them right, the next day when not. Kept on this device.
+ *   ⚑ 有錯 on every card: what is wrong with it (meaning, reading, not one word) and what it should be. The 單字卡
+ *          tab lists the reports and exports them as a TSV for `vm gloss-import --replace` (see README.md).
  *
  * "Related": words with kanji share their first / last kanji (okurigana ignored: 歩く → 歩); kana-only words share
  * their first / last two kana (katakana counted as hiragana).
@@ -240,7 +242,8 @@ export function renderCards(box, appApi, dsId, ds) {
           save({ tests: [], words: {} });
           renderCards(box, api, dsId, ds);
           api.toast("已重計測驗結果");
-        } }, "重計測驗結果"))));
+        } }, "重計測驗結果")),
+    flagsBlock(() => renderCards(box, api, dsId, ds))));
 }
 
 /** The 今日一關 box at the top of a data file on the home page. */
@@ -295,7 +298,7 @@ function newCards(deck, words, i, next) {
   const last = i === words.length - 1;
   p.replaceChildren(el("div", { class: "cards-card" },
     head(`今日一關・新詞 ${i + 1} / ${words.length}`, () => { if (confirm("結束這一回合？")) closePanel(); }),
-    el("div", { class: "card" }, ...cardFace(w), el("div", { class: "card-e" }, w.zh)),
+    el("div", { class: "card" }, ...cardFace(w, deck), el("div", { class: "card-e" }, w.zh)),
     el("div", { class: "cards-row" },
       el("button", { class: "secondary", disabled: i === 0, onclick: () => newCards(deck, words, i - 1, next) }, "‹ 上一個"),
       el("button", { class: "primary", onclick: () => (last ? next() : newCards(deck, words, i + 1, next)) },
@@ -404,16 +407,123 @@ function head(title, onClose) {
     el("button", { class: "icon-btn", "aria-label": "關閉", onclick: onClose }, "✕"));
 }
 
-/** Lines a–d of a card (kanji, kana, romaji, 🔊); e (Chinese) is added by the caller. */
-function cardFace(w) {
+/** Lines a–d of a card (kanji, kana, romaji, 🔊 and ⚑ 有錯); e (Chinese) is added by the caller. */
+function cardFace(w, deck) {
   const el = api.el;
+  const flag = el("button", { class: "card-flag", "aria-label": "回報這張卡有錯" });
+  const mark = () => {
+    const on = !!loadFlags()[w.key];
+    flag.textContent = on ? "⚑ 已回報" : "⚑ 有錯";
+    flag.classList.toggle("on", on);
+  };
+  flag.addEventListener("click", () => openFlag(w, deck, mark));
+  mark();
   return [
     el("div", { class: "card-jp card-a" }, hasKanji(w) ? w.lemma : ""),
     el("div", { class: "card-jp card-b" }, kanaOf(w)),
     el("div", { class: "card-c" }, w.romaji || ""),
-    el("button", { class: "card-d", "aria-label": "唸出來", onclick: () => (api.speakJa ? api.speakJa(kanaOf(w))
-      : api.toast("網頁的程式還沒更新完：請重新整理網頁")) }, "🔊"),
+    el("div", { class: "card-tools" },
+      el("button", { class: "card-d", "aria-label": "唸出來", onclick: () => (api.speakJa ? api.speakJa(kanaOf(w))
+        : api.toast("網頁的程式還沒更新完：請重新整理網頁")) }, "🔊"),
+      flag),
   ];
+}
+
+// ---------- ⚑ 有錯: reports on cards, kept on this device until exported ----------
+
+const FLAGS = "vm.cards.flags";
+const PROBLEMS = [["meaning", "意思不對"], ["reading", "讀音不對"], ["split", "不是一個詞（切錯了）"], ["other", "其他"]];
+
+/** {word key: {lemma, reading, upos, zh, problems: [...], note, example, at}} */
+function loadFlags() {
+  try {
+    const f = JSON.parse(localStorage.getItem(FLAGS) || "{}");
+    return f && typeof f === "object" ? f : {};
+  } catch {
+    return {};
+  }
+}
+function saveFlags(f) {
+  try { localStorage.setItem(FLAGS, JSON.stringify(f)); } catch { /* private mode */ }
+}
+
+/** What is wrong with this card, over whatever is open. */
+function openFlag(w, deck, onSaved) {
+  const el = api.el;
+  const cur = loadFlags()[w.key];
+  const checks = PROBLEMS.map(([k, label]) => {
+    const c = el("input", { type: "checkbox", value: k, checked: !!cur?.problems?.includes(k) });
+    return el("label", { class: "flag-option" }, c, label);
+  });
+  const note = el("textarea", { class: "flag-note", rows: "3",
+    placeholder: "正確的應該是…（可不填，例如正確的意思或讀音）" });
+  note.value = cur?.note || "";
+  const close = () => box.remove();
+  const save = () => {
+    const problems = checks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value);
+    if (!problems.length && !note.value.trim()) return api.toast("勾選哪裡不對，或寫下正確的內容");
+    const { list } = deck ? deck.examples(w) : { list: [] };
+    const ex = list[0] ? list[0].doc.lines[list[0].i].seg.map((sg) => sg[0]).join("") : "";
+    const f = loadFlags();
+    f[w.key] = { lemma: w.lemma, reading: w.reading || "", upos: w.upos || "", zh: w.zh || "", problems,
+      note: note.value.trim(), example: ex, at: new Date().toISOString() };
+    saveFlags(f);
+    close();
+    onSaved();
+    api.toast("已記下，到「單字卡」分頁可以匯出所有回報");
+  };
+  const box = el("div", { class: "cards-peek", onclick: (ev) => { if (ev.target === box) close(); } },
+    el("div", { class: "card flag-card" },
+      el("h3", {}, `這張卡哪裡有錯？　${w.lemma}${hasKanji(w) ? `（${kanaOf(w)}）` : ""}`),
+      el("div", { class: "hint" }, `目前的意思：${w.zh || "（沒有）"}`),
+      ...checks, note,
+      el("div", { class: "cards-row" },
+        cur ? el("button", { class: "secondary danger-text", onclick: () => {
+          const f = loadFlags();
+          delete f[w.key];
+          saveFlags(f);
+          close();
+          onSaved();
+        } }, "取消回報") : null,
+        el("button", { class: "secondary", onclick: close }, "關閉"),
+        el("button", { class: "primary", onclick: save }, "儲存"))));
+  (panel || document.body).append(box);
+}
+
+/** The reports as a TSV: the columns of the gloss table (gloss left for the corrected meaning), then context. */
+function flagsTsv(flags) {
+  const clean = (x) => String(x || "").replace(/[\t\r\n]+/g, " ").trim();
+  const rows = [["lemma", "reading", "gloss", "origin", "pos", "short", "problem", "note", "current_gloss", "example"]];
+  for (const f of Object.values(flags)) {
+    rows.push([f.lemma, f.reading, "", "user", "", "", f.problems.join(","), f.note, f.zh, f.example].map(clean));
+  }
+  return rows.map((r) => r.join("\t")).join("\n") + "\n";
+}
+
+/** The 單字卡 tab's list of reports, with 匯出 and 全部清除. */
+function flagsBlock(onChange) {
+  const el = api.el;
+  const flags = loadFlags();
+  const list = Object.values(flags).sort((a, b) => (a.at < b.at ? 1 : -1));
+  if (!list.length) return null;
+  const label = Object.fromEntries(PROBLEMS);
+  return el("section", { class: "cards-block" },
+    el("h3", {}, `回報有錯的卡片（${list.length} 張）`),
+    el("ul", { class: "flag-list" }, list.map((f) => el("li", {},
+      el("b", {}, f.lemma), f.reading && f.reading !== f.lemma ? `（${f.reading}）` : "",
+      `　${f.problems.map((k) => label[k] || k).join("、")}`, f.note ? `：${f.note}` : ""))),
+    el("p", { class: "hint" }, "匯出成 TSV，在電腦上修正（見入門教學「修正單字卡」）。"),
+    el("div", { class: "cards-row" },
+      el("button", { class: "secondary", onclick: () => {
+        const d = new Date().toISOString().slice(0, 10);
+        if (api.download) api.download(`card-reports-${d}.tsv`, flagsTsv(loadFlags()));
+        else api.toast("網頁的程式還沒更新完：請重新整理網頁");
+      } }, "匯出（TSV）"),
+      el("button", { class: "secondary danger-text", onclick: () => {
+        if (!confirm(`清除這 ${list.length} 筆回報？（先匯出再清除）`)) return;
+        saveFlags({});
+        onChange();
+      } }, "全部清除")));
 }
 
 /** "同字首 / 同字尾" buttons; the list opens below them and each word in it opens its card. */
@@ -484,7 +594,7 @@ function openBrowser(deck, words, i, back = [], say = false) {
       const prev = back[back.length - 1];
       openBrowser(deck, prev.words, prev.i, back.slice(0, -1));
     } }, "← 回上一張") : null,
-    el("div", { class: "card" }, ...cardFace(w), el("div", { class: "card-e" }, w.zh)),
+    el("div", { class: "card" }, ...cardFace(w, deck), el("div", { class: "card-e" }, w.zh)),
     related(deck, w, open),
     words.length > 1 ? el("div", { class: "cards-row" },
       el("button", { class: "secondary", onclick: () => go(i - 1) }, "‹ 上一張"),
@@ -568,7 +678,7 @@ function openQuiz(deck, mode, pool, onDone, opts = {}) {
     const advance = () => (n + 1 < questions.length ? ask(n + 1) : finish());
     panel.replaceChildren(el("div", { class: "cards-card" },
       head(`${mode}　${n + 1} / ${questions.length}`, () => { if (confirm("結束這次測驗？這次的結果不會記錄。")) closePanel(); }),
-      el("div", { class: "card" }, ...cardFace(w), e),
+      el("div", { class: "card" }, ...cardFace(w, deck), e),
       el("div", { class: "quiz-choices" }, buttons), next, after));
     listenKeys((ev) => {
       if (!done && /^[1-5]$/.test(ev.key) && Number(ev.key) <= choices.length) answer(Number(ev.key) - 1);
@@ -609,7 +719,7 @@ function openQuiz(deck, mode, pool, onDone, opts = {}) {
 function openPeek(deck, w) {
   const el = api.el;
   const box = el("div", { class: "cards-peek", onclick: (ev) => { if (ev.target === box) box.remove(); } },
-    el("div", { class: "card" }, ...cardFace(w), el("div", { class: "card-e" }, w.zh),
+    el("div", { class: "card" }, ...cardFace(w, deck), el("div", { class: "card-e" }, w.zh),
       el("button", { class: "secondary", onclick: () => box.remove() }, "關閉")));
   panel.append(box);
 }

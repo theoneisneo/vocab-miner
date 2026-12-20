@@ -471,16 +471,33 @@ def gloss_todo(
 def gloss_import(
     file: Annotated[Path, typer.Argument(help="TSV: lemma, reading, gloss[, origin]")],
     lang: Annotated[str, typer.Option(help="Gloss language.")] = "zh-Hant",
-    origin: Annotated[str, typer.Option(help="Origin for rows without one.")] = "machine",
+    origin: Annotated[str | None, typer.Option(help="Origin for rows without one (default: machine; user with "
+                                                     "--replace).")] = None,
+    replace: Annotated[bool, typer.Option("--replace", help="Corrections: replace rows of the same word (lemma, "
+                                                            "reading, pos) instead of skipping them.")] = False,
     root: RootOpt = None,
 ):
-    """Append glosses to data/gloss/<lang>.tsv. Existing rows are never changed."""
-    from .dictionaries.tsv import append_rows, read_rows
+    """Append glosses to data/gloss/<lang>.tsv. Existing rows are never changed, except with --replace.
+
+    --replace takes corrections, e.g. the reports exported from the web app's word cards (⚑ 有錯) with the
+    gloss column filled in. Rows with an empty gloss are skipped (a wrong reading or a wrongly split word is
+    fixed elsewhere: see the getting-started guide).
+    """
+    from .dictionaries.tsv import append_rows, read_rows, replace_rows
 
     cfg = _config(root)
-    rows = [{**r, "origin": r["origin"] or origin} for r in read_rows(file) if r["gloss"]]
-    n = append_rows(_gloss_path(cfg, lang), rows)
-    typer.echo(f"added {n} of {len(rows)} rows -> {_gloss_path(cfg, lang)}")
+    all_rows = read_rows(file)
+    default = origin or ("user" if replace else "machine")
+    rows = [{**r, "origin": r["origin"] or default} for r in all_rows if r["gloss"]]
+    path = _gloss_path(cfg, lang)
+    if replace:
+        changed, added = replace_rows(path, rows)
+        typer.echo(f"replaced {changed}, added {added} rows -> {path}")
+    else:
+        n = append_rows(path, rows)
+        typer.echo(f"added {n} of {len(rows)} rows -> {path}")
+    if len(all_rows) > len(rows):
+        typer.echo(f"{len(all_rows) - len(rows)} row(s) without a gloss skipped")
 
 
 if __name__ == "__main__":

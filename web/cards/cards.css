@@ -78,3 +78,16 @@ body.cards-open { overflow: hidden; }
 .today-song { display: flex; align-items: center; gap: 8px; padding: 6px 2px; font-size: 15px; }
 .today-date { font-size: 15px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
   color: var(--text); }
+
+/* ⚑ 有錯 */
+.card-tools { display: flex; align-items: center; gap: 8px; width: 100%; }
+.card-flag { margin-left: auto; border: 1px solid var(--line); background: none; color: var(--muted); border-radius: 999px;
+  font-size: 13px; padding: 3px 10px; cursor: pointer; }
+.card-flag.on { color: var(--accent); border-color: var(--accent); }
+.flag-card { gap: 8px; }
+.flag-card h3 { margin: 0; font-size: 16px; }
+.flag-option { display: flex; align-items: center; gap: 8px; font-size: 15px; padding: 2px 0; }
+.flag-note { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; padding: 6px 8px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--bg); color: var(--text); resize: vertical; }
+.flag-card .cards-row { width: 100%; justify-content: flex-end; }
+.flag-list { margin: 0; padding-left: 18px; font-size: 14px; display: flex; flex-direction: column; gap: 4px; }

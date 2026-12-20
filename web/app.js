@@ -110,7 +110,7 @@ const FEATURES = { create: true,     // web/create/: create a song in the browse
 /** The only interface optional features get to the app. */
 function featureApi() {
   return {
-    el, toast, dialog, askAI, loadYouTubeApi, validate, isKnown, exampleLine, speakJa, autoRow,
+    el, toast, dialog, askAI, loadYouTubeApi, validate, isKnown, exampleLine, speakJa, autoRow, download,
     get autoSay() { return prefs.autoSay !== false; },
     get autoSec() { return autoSeconds(); },
     get datasets() { return datasets; },
