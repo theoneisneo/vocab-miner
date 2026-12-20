@@ -61,6 +61,7 @@ const prefs = Object.assign({ ruby: true, romaji: true, tr: true, gloss: false, 
   tapLead: 0.3,      // 對時: seconds a tap is moved back, since it always comes after the sound
   dictation: false,  // 聽寫: words left out of each line, put back from a few words below it
   concert: false,    // 只看歌詞: no player and no practice buttons; a tap marks the line being sung, the screen stays on
+  advanced: false,   // 進階模式: every tool (editing, timing, statistics...); off = only what learning needs
   autoSec: 5,        // 單字卡／五十音卡 自動播放: seconds per card
   autoSay: true },   // ... and say each card as it comes
   safeJson(localStorageGet(PREFS_KEY)));
@@ -301,7 +302,7 @@ function renderHome() {
   view.append(renderDataset(current, datasets.get(current)));
   view.append(el("div", { class: "home-actions" },
     el("button", { class: "secondary", onclick: () => $("#file").click() }, "匯入或更新資料檔（songs.json）"),
-    FEATURES.create ? el("button", { class: "secondary", onclick: () => openFeature("create") }, "在這裡建立一首歌") : null,
+    FEATURES.create ? el("button", { class: "secondary adv", onclick: () => openFeature("create") }, "在這裡建立一首歌") : null,
     el("p", { class: "hint" }, "同名的資料檔會被更新，不同名的會新增在上面；已學會的詞所有資料共用。")));
 }
 
@@ -331,7 +332,8 @@ function renderDataset(id, ds) {
       el("button", { class: "icon-btn small", "aria-label": `移除 ${ds.title || id}`, onclick: () => removeDataset(id) }, "✕")),
     webLinks(ds.links).length ? el("div", { class: "versions dataset-links" }, linkButtons(webLinks(ds.links))) : null,
     el("div", { class: "section-title" },
-      `已學會 ${content.filter(isKnown).length} / ${content.length} 個詞 · 產生於 ${(ds.generated || "").slice(0, 10)}`),
+      `已學會 ${content.filter(isKnown).length} / ${content.length} 個詞`,
+      el("span", { class: "adv" }, ` · 產生於 ${(ds.generated || "").slice(0, 10)}`)),
     el("div", { class: "tabs", role: "tablist" }, tab("all", "全部"), tab("fav", `★ 最愛${favCount ? ` ${favCount}` : ""}`),
       chartInfo(ds) ? tab("kana", chartInfo(ds).chartName) : null, isJapanese(ds) && FEATURES.cards ? tab("cards", "單字卡") : null),
     v.tab === "fav" ? renderFavorites(id, ds)
@@ -827,8 +829,8 @@ async function renderDoc(dsId, ds, orig, startAt = null) {
   const playerBox = el("div", { class: "player-wrap" });
   if ((local || youtube) && !concert) stick.append(playerBox);
 
-  const chip = (label, key, onToggle) => el("button", {
-    class: "chip", "aria-pressed": String(!!prefs[key]),
+  const chip = (label, key, onToggle, adv = false) => el("button", {
+    class: adv ? "chip adv" : "chip", "aria-pressed": String(!!prefs[key]),
     onclick: (ev) => {
       prefs[key] = !prefs[key];
       if (key === "loop") loopThisTab = false;       // pressed by hand: save it as usual
@@ -874,8 +876,8 @@ async function renderDoc(dsId, ds, orig, startAt = null) {
   const displayRow = el("div", { class: "toolbar display-row" + (playable && !prefs.showDisplay ? " collapsed" : "") },
     concertChip,                                        // first: a phone's first row is full
     has((l) => l.seg.some((s) => s[1])) ? chip("假名", "ruby") : null, has((l) => l.romaji) ? chip("拼音", "romaji") : null,
-    has((l) => l.tr) ? chip("中文", "tr") : null, chip("逐詞", "gloss"), chip("結構", "struct"),
-    has((l) => l.ex) ? chip("解說", "ex") : null, fontBtn);
+    has((l) => l.tr) ? chip("中文", "tr") : null, chip("逐詞", "gloss"), chip("結構", "struct", null, true),
+    has((l) => l.ex) ? chip("解說", "ex", null, true) : null, fontBtn);
   if (playable) {
     const label = () => (prefs.showDisplay ? "顯示 ▴" : "顯示 ▾");
     const toggle = el("button", { class: "chip toggle-chip", "aria-expanded": String(!!prefs.showDisplay),
@@ -888,8 +890,8 @@ async function renderDoc(dsId, ds, orig, startAt = null) {
       toggle.setAttribute("aria-expanded", String(prefs.showDisplay));
     });
     stick.append(el("div", { class: "toolbar play-row" },
-      chip("單句重複", "loop", () => { loopLine = prefs.loop ? currentLine : -1; }), rateBtn, chip("跟隨", "follow"),
-      chip("聽寫", "dictation", () => (prefs.dictation ? dictPrepare(doc, ol) : dictClear())), toggle));
+      chip("單句重複", "loop", () => { loopLine = prefs.loop ? currentLine : -1; }), rateBtn, chip("跟隨", "follow", null, true),
+      chip("聽寫", "dictation", () => (prefs.dictation ? dictPrepare(doc, ol) : dictClear()), true), toggle));
   }
   stick.append(displayRow);
   stick.append(data.lang === "en"
@@ -2260,15 +2262,41 @@ function openRateSettings() {
     save);
 }
 
+// ---------- 簡潔 / 進階模式 ----------
+// One setting (per device) instead of two apps: elements with class "adv" show only in 進階模式, and the tools
+// they switch on are turned off while it is off (and come back as they were when it is turned on again).
+const ADV_PREFS = { struct: false, ex: false, dictation: false, follow: true };   // their values in 簡潔模式
+function applyMode() { document.body.classList.toggle("simple", !prefs.advanced); }
+function setAdvanced(on) {
+  if (on === !!prefs.advanced) return;
+  if (on) Object.assign(prefs, prefs.advSaved || {});
+  else {
+    prefs.advSaved = Object.fromEntries(Object.keys(ADV_PREFS).map((k) => [k, prefs[k]]));
+    Object.assign(prefs, ADV_PREFS);
+  }
+  prefs.advanced = on;
+  if (!on) editingLines = false;
+  savePrefs();
+  applyMode();
+  route();
+  toast(on ? "進階模式：顯示所有工具（編輯、對時、結構、聽寫…）" : "簡潔模式：只留下學習用的功能");
+}
+applyMode();
+
 // ---------- menu & import/export ----------
 if (FEATURES.create) {   // optional feature
-  $("#menu").insertBefore(el("button", { "data-action": "create" }, "建立歌曲…"), $('#menu [data-action="rates"]'));
+  $("#menu").insertBefore(el("button", { "data-action": "create", class: "adv" }, "建立歌曲…"), $('#menu [data-action="rates"]'));
 }
-$("#menu-btn").addEventListener("click", (ev) => { ev.stopPropagation(); $("#menu").hidden = !$("#menu").hidden; });
+$("#menu-btn").addEventListener("click", (ev) => {
+  ev.stopPropagation();
+  $('#menu [data-action="advanced"]').textContent = prefs.advanced ? "進階模式：開（點一下關掉）" : "進階模式：關（點一下打開）";
+  $("#menu").hidden = !$("#menu").hidden;
+});
 document.addEventListener("click", () => { $("#menu").hidden = true; });
 $("#menu").addEventListener("click", async (ev) => {
   const action = ev.target.dataset.action;
   if (action === "home") location.hash = "";
+  if (action === "advanced") setAdvanced(!prefs.advanced);
   if (action === "import") $("#file").click();
   if (action === "rates") openRateSettings();
   if (action === "edit-lines") {

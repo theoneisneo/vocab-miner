@@ -172,14 +172,14 @@ export function renderCards(box, appApi, dsId, ds) {
       el("div", { class: "cards-row" },
         el("button", { class: "secondary", onclick: () => start("高頻詞", pickFrequent(deck)) }, "高頻詞"),
         el("button", { class: "secondary", onclick: () => start("隨機", shuffle(deck.words)) }, "隨機")),
-      el("div", { class: "cards-row" }, lengthSel,
+      el("div", { class: "cards-row adv" }, lengthSel,
         el("button", { class: "secondary", onclick: () => {
           const g = groups[Number(lengthSel.value)];
           start(`依字數：${g.label}`, shuffle(deck.words.filter((w) => kanaLength(w) >= g.min && kanaLength(w) <= g.max)));
         } }, "依字數")),
       el("button", { class: "secondary", disabled: !review.length,
         onclick: () => start("答錯複習", shuffle(review)) }, `答錯複習（${review.length} 個）`)),
-    el("section", { class: "cards-block" },
+    el("section", { class: "cards-block adv" },
       el("h3", {}, "測驗紀錄"),
       el("p", {}, `累積答對率 ${pct(...total)}（${rec.tests.length} 次測驗、共 ${total[1]} 題）`),
       rec.tests.length ? el("ol", { class: "cards-tests", reversed: true },
