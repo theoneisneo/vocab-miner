@@ -91,3 +91,5 @@ body.cards-open { overflow: hidden; }
   border-radius: 8px; background: var(--bg); color: var(--text); resize: vertical; }
 .flag-card .cards-row { width: 100%; justify-content: flex-end; }
 .flag-list { margin: 0; padding-left: 18px; font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
+.flag-group { font-size: 13px; color: var(--muted); margin-top: 4px; }
+.quiz-flag { display: flex; justify-content: flex-end; margin: 6px 0; }

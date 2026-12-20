@@ -407,17 +407,10 @@ function head(title, onClose) {
     el("button", { class: "icon-btn", "aria-label": "關閉", onclick: onClose }, "✕"));
 }
 
-/** Lines a–d of a card (kanji, kana, romaji, 🔊 and ⚑ 有錯); e (Chinese) is added by the caller. */
-function cardFace(w, deck) {
+/** Lines a–d of a card (kanji, kana, romaji, 🔊 and ⚑ 有錯); e (Chinese) is added by the caller. `flag` false: no
+ * ⚑ (a quiz question: the report form shows the meaning, so it comes after answering). */
+function cardFace(w, deck, flag = true) {
   const el = api.el;
-  const flag = el("button", { class: "card-flag", "aria-label": "回報這張卡有錯" });
-  const mark = () => {
-    const on = !!loadFlags()[w.key];
-    flag.textContent = on ? "⚑ 已回報" : "⚑ 有錯";
-    flag.classList.toggle("on", on);
-  };
-  flag.addEventListener("click", () => openFlag(w, deck, mark));
-  mark();
   return [
     el("div", { class: "card-jp card-a" }, hasKanji(w) ? w.lemma : ""),
     el("div", { class: "card-jp card-b" }, kanaOf(w)),
@@ -425,16 +418,32 @@ function cardFace(w, deck) {
     el("div", { class: "card-tools" },
       el("button", { class: "card-d", "aria-label": "唸出來", onclick: () => (api.speakJa ? api.speakJa(kanaOf(w))
         : api.toast("網頁的程式還沒更新完：請重新整理網頁")) }, "🔊"),
-      flag),
+      flag ? flagButton(w, deck) : null),
   ];
+}
+
+/** ⚑ 有錯 / ⚑ 已回報; in a quiz (`choices`: the other choices of the question) ⚑ 這題有問題. */
+function flagButton(w, deck, choices = null) {
+  const el = api.el;
+  const idle = choices ? "⚑ 這題有問題" : "⚑ 有錯";
+  const b = el("button", { class: "card-flag", "aria-label": choices ? "回報這題有問題" : "回報這張卡有錯" });
+  const mark = () => {
+    const on = !!loadFlags()[w.key];
+    b.textContent = on ? "⚑ 已回報" : idle;
+    b.classList.toggle("on", on);
+  };
+  b.addEventListener("click", () => openFlag(w, deck, mark, choices));
+  mark();
+  return b;
 }
 
 // ---------- ⚑ 有錯: reports on cards, kept on this device until exported ----------
 
 const FLAGS = "vm.cards.flags";
 const PROBLEMS = [["meaning", "意思不對"], ["reading", "讀音不對"], ["split", "不是一個詞（切錯了）"], ["other", "其他"]];
+const CLOSE = "close";                          // 選項太接近: kept as the pairs, and never asked together again
 
-/** {word key: {lemma, reading, upos, zh, problems: [...], note, example, at}} */
+/** {word key: {lemma, reading, upos, zh, problems: [...], close: [{key, lemma, zh}], note, example, at}} */
 function loadFlags() {
   try {
     const f = JSON.parse(localStorage.getItem(FLAGS) || "{}");
@@ -447,10 +456,15 @@ function saveFlags(f) {
   try { localStorage.setItem(FLAGS, JSON.stringify(f)); } catch { /* private mode */ }
 }
 
-/** What is wrong with this card, over whatever is open. */
-function openFlag(w, deck, onSaved) {
+/** What is wrong with this card, over whatever is open. In a quiz (`choices`: the other choices) also which
+ * choices mean too nearly the same as the answer. */
+function openFlag(w, deck, onSaved, choices = null) {
   const el = api.el;
   const cur = loadFlags()[w.key];
+  const close = (choices || []).map((x) => {
+    const c = el("input", { type: "checkbox", checked: !!cur?.close?.some((y) => y.key === x.key) });
+    return { x, label: el("label", { class: "flag-option" }, c, `${meaning(x)}（${x.lemma}）`), c };
+  });
   const checks = PROBLEMS.map(([k, label]) => {
     const c = el("input", { type: "checkbox", value: k, checked: !!cur?.problems?.includes(k) });
     return el("label", { class: "flag-option" }, c, label);
@@ -458,34 +472,39 @@ function openFlag(w, deck, onSaved) {
   const note = el("textarea", { class: "flag-note", rows: "3",
     placeholder: "正確的應該是…（可不填，例如正確的意思或讀音）" });
   note.value = cur?.note || "";
-  const close = () => box.remove();
+  const shut = () => box.remove();
   const save = () => {
-    const problems = checks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value);
+    const near = close.filter((o) => o.c.checked).map(({ x }) => ({ key: x.key, lemma: x.lemma, zh: x.zh || "" }));
+    const problems = [...(near.length ? [CLOSE] : []),
+      ...checks.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value)];
     if (!problems.length && !note.value.trim()) return api.toast("勾選哪裡不對，或寫下正確的內容");
     const { list } = deck ? deck.examples(w) : { list: [] };
     const ex = list[0] ? list[0].doc.lines[list[0].i].seg.map((sg) => sg[0]).join("") : "";
     const f = loadFlags();
     f[w.key] = { lemma: w.lemma, reading: w.reading || "", upos: w.upos || "", zh: w.zh || "", problems,
-      note: note.value.trim(), example: ex, at: new Date().toISOString() };
+      ...(near.length ? { close: near } : {}), note: note.value.trim(), example: ex, at: new Date().toISOString() };
     saveFlags(f);
-    close();
+    shut();
     onSaved();
-    api.toast("已記下，到「單字卡」分頁可以匯出所有回報");
+    api.toast(near.length ? "已記下：這幾個選項以後不會和這個詞一起出現" : "已記下，到「單字卡」分頁可以匯出所有回報");
   };
-  const box = el("div", { class: "cards-peek", onclick: (ev) => { if (ev.target === box) close(); } },
+  const box = el("div", { class: "cards-peek", onclick: (ev) => { if (ev.target === box) shut(); } },
     el("div", { class: "card flag-card" },
-      el("h3", {}, `這張卡哪裡有錯？　${w.lemma}${hasKanji(w) ? `（${kanaOf(w)}）` : ""}`),
+      el("h3", {}, `${choices ? "這題" : "這張卡"}哪裡有錯？　${w.lemma}${hasKanji(w) ? `（${kanaOf(w)}）` : ""}`),
       el("div", { class: "hint" }, `目前的意思：${w.zh || "（沒有）"}`),
+      close.length ? el("div", { class: "flag-group" }, "選項太接近（和正確答案幾乎一樣的意思）：") : null,
+      ...close.map((o) => o.label),
+      close.length ? el("div", { class: "flag-group" }, "這個詞本身：") : null,
       ...checks, note,
       el("div", { class: "cards-row" },
         cur ? el("button", { class: "secondary danger-text", onclick: () => {
           const f = loadFlags();
           delete f[w.key];
           saveFlags(f);
-          close();
+          shut();
           onSaved();
         } }, "取消回報") : null,
-        el("button", { class: "secondary", onclick: close }, "關閉"),
+        el("button", { class: "secondary", onclick: shut }, "關閉"),
         el("button", { class: "primary", onclick: save }, "儲存"))));
   (panel || document.body).append(box);
 }
@@ -495,7 +514,9 @@ function flagsTsv(flags) {
   const clean = (x) => String(x || "").replace(/[\t\r\n]+/g, " ").trim();
   const rows = [["lemma", "reading", "gloss", "origin", "pos", "short", "problem", "note", "current_gloss", "example"]];
   for (const f of Object.values(flags)) {
-    rows.push([f.lemma, f.reading, "", "user", "", "", f.problems.join(","), f.note, f.zh, f.example].map(clean));
+    const near = (f.close || []).map((c) => `${c.lemma}=${c.zh}`).join(" / ");
+    const note = [near ? `太接近：${near}` : "", f.note].filter(Boolean).join("；");
+    rows.push([f.lemma, f.reading, "", "user", "", "", f.problems.join(","), note, f.zh, f.example].map(clean));
   }
   return rows.map((r) => r.join("\t")).join("\n") + "\n";
 }
@@ -506,12 +527,13 @@ function flagsBlock(onChange) {
   const flags = loadFlags();
   const list = Object.values(flags).sort((a, b) => (a.at < b.at ? 1 : -1));
   if (!list.length) return null;
-  const label = Object.fromEntries(PROBLEMS);
+  const label = { ...Object.fromEntries(PROBLEMS), [CLOSE]: "選項太接近" };
   return el("section", { class: "cards-block" },
     el("h3", {}, `回報有錯的卡片（${list.length} 張）`),
     el("ul", { class: "flag-list" }, list.map((f) => el("li", {},
       el("b", {}, f.lemma), f.reading && f.reading !== f.lemma ? `（${f.reading}）` : "",
-      `　${f.problems.map((k) => label[k] || k).join("、")}`, f.note ? `：${f.note}` : ""))),
+      `　${f.problems.map((k) => label[k] || k).join("、")}`,
+      f.close?.length ? `（${f.close.map((c) => c.lemma).join("、")}）` : "", f.note ? `：${f.note}` : ""))),
     el("p", { class: "hint" }, "匯出成 TSV，在電腦上修正（見入門教學「修正單字卡」）。"),
     el("div", { class: "cards-row" },
       el("button", { class: "secondary", onclick: () => {
@@ -616,20 +638,46 @@ function openBrowser(deck, words, i, back = [], say = false) {
 /** A meaning without punctuation, ellipses and brackets, for telling whether two choices say the same thing. */
 const core = (s) => (s || "").replace(/[\s…・、，,。．.!！?？~〜「」『』（）()［］\[\]\-—–;；:：/]/g, "");
 
+/** All senses of a meaning ("見面、遇見；碰到" -> 見面, 遇見, 碰到), without brackets and punctuation. */
+const senses = (zh) => (zh || "").replace(/（[^）]*）|\([^)]*\)/g, "").split(/[；;、，,/]/).map(core).filter(Boolean);
+
+/** Characters that say little about a meaning: shared ones do not make two meanings close. */
+const FILLER = new Set("的了地得著是有在個們一這那");
+
+/** Whether two meanings are too close to be told apart in a quiz: a sense in common or inside the other's (想 /
+ * 想起), senses sharing a character that carries meaning when one is short (時間 / 時候, 相遇 / 遇見, 懷抱 / 緊緊擁抱),
+ * or longer ones sharing most of their characters. */
+function tooClose(a, b) {
+  const chars = (s) => [...s].filter((c) => !FILLER.has(c));
+  for (const p of senses(a.zh)) for (const q of senses(b.zh)) {
+    if (p.includes(q) || q.includes(p)) return true;
+    const cp = chars(p), cq = chars(q);
+    const both = cp.filter((c) => cq.includes(c)).length;
+    if (!both) continue;
+    if (Math.min(cp.length, cq.length) <= 2 || Math.max(cp.length, cq.length) <= 3) return true;   // 懷抱 / 緊緊擁抱
+    if (both / new Set([...cp, ...cq]).size >= 0.5) return true;
+  }
+  return false;
+}
+
 /** Four wrong meanings: words with the same first / last part first (4 drawn at random when there are more),
  * then words of the same part of speech, then any. Left out, so that only one choice is right: the same word
- * written the same way (あの as 那個… and as 嗯 are two entries), a homophone of a kana-only answer, and a meaning
- * that contains or is contained in another choice's or appears in the answer's full meaning. */
+ * written the same way (あの as 那個… and as 嗯 are two entries), a homophone of a kana-only answer, a meaning that
+ * contains or is contained in another choice's or appears in the answer's full meaning, meanings too close to
+ * another choice's (tooClose), and pairs you reported as 選項太接近 (⚑ 這題有問題). */
 function distractors(deck, w) {
   const full = core(w.zh);
   const seen = [core(meaning(w))];
   const out = [];
-  const clash = (m) => full.includes(m) || seen.some((s) => s.includes(m) || m.includes(s));
+  const flags = loadFlags();
+  const reported = (a, b) => !!flags[a.key]?.close?.some((c) => c.key === b.key);
+  const clash = (x, m) => full.includes(m) || seen.some((s) => s.includes(m) || m.includes(s))
+    || [w, ...out].some((y) => tooClose(x, y) || reported(y, x) || reported(x, y));
   const take = (cands) => {
     for (const x of shuffle(cands)) {
       if (out.length >= CHOICES - 1) return;
       const m = core(meaning(x));
-      if (x === w || !m || x.lemma === w.lemma || (!hasKanji(w) && kanaOf(x) === kanaOf(w)) || clash(m)) continue;
+      if (x === w || !m || x.lemma === w.lemma || (!hasKanji(w) && kanaOf(x) === kanaOf(w)) || clash(x, m)) continue;
       seen.push(m);
       out.push(x);
     }
@@ -670,15 +718,15 @@ function openQuiz(deck, mode, pool, onDone, opts = {}) {
       });
       e.textContent = w.zh;
       e.classList.remove("quiz-hidden");
-      after.replaceChildren(related(deck, w, (x) => openPeek(deck, x)) || "",
-        examples(deck, w, true) || "");
+      after.replaceChildren(el("div", { class: "quiz-flag" }, flagButton(w, deck, choices.filter((x) => x !== w))),
+        related(deck, w, (x) => openPeek(deck, x)) || "", examples(deck, w, true) || "");
       next.hidden = false;
       next.focus();
     };
     const advance = () => (n + 1 < questions.length ? ask(n + 1) : finish());
     panel.replaceChildren(el("div", { class: "cards-card" },
       head(`${mode}　${n + 1} / ${questions.length}`, () => { if (confirm("結束這次測驗？這次的結果不會記錄。")) closePanel(); }),
-      el("div", { class: "card" }, ...cardFace(w, deck), e),
+      el("div", { class: "card" }, ...cardFace(w, deck, false), e),
       el("div", { class: "quiz-choices" }, buttons), next, after));
     listenKeys((ev) => {
       if (!done && /^[1-5]$/.test(ev.key) && Number(ev.key) <= choices.length) answer(Number(ev.key) - 1);
