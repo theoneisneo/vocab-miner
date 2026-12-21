@@ -1,3 +1,5 @@
+import pytest
+
 from vocab_miner.albums import build_albums, clean_title, title_key
 from vocab_miner.fetch.youtube import list_file, read_playlists, write_list
 
@@ -18,6 +20,17 @@ def test_read_playlists_accepts_music_album_pages(tmp_path):
     pl.write_text("ja | Album | https://music.youtube.com/browse/MPREb_abc123\n"
                   "ja | Other | https://www.youtube.com/playlist?list=OLAK5uy_xyz\n", encoding="utf-8")
     assert [p.list_id for p in read_playlists(pl)] == ["MPREb_abc123", "OLAK5uy_xyz"]
+
+
+def test_read_playlists_accepts_single_videos(tmp_path):
+    pl = tmp_path / "playlists.txt"
+    pl.write_text("ja | Singles | https://www.youtube.com/watch?v=aaaaaaaaaaa\n"
+                  "ja | Singles | https://youtu.be/bbbbbbbbbbb\n"
+                  "ja | Album   | https://www.youtube.com/watch?v=ccccccccccc&list=PLxyz\n", encoding="utf-8")
+    assert [p.list_id for p in read_playlists(pl)] == ["aaaaaaaaaaa", "bbbbbbbbbbb", "PLxyz"]
+    pl.write_text("ja | Bad | https://example.com/nothing\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        read_playlists(pl)
 
 
 def test_clean_title_more_decorations():

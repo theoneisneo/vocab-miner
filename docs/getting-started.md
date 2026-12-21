@@ -305,11 +305,13 @@ uv run vm yt-subs data/raw/youtube/mylist.tsv                                   
 - 請只把下載的字幕用在自己的學習，不要散布。
 
 **專輯分組**：把用到的播放清單寫成一個檔（例如 `data/playlists.txt`），一行一個「語言 | 專輯 | 播放清單網址」，
-專輯寫 `-` 表示只是歌曲來源、不當成專輯：
+專輯寫 `-` 表示只是歌曲來源、不當成專輯。還沒收進任何播放清單的單曲，可以直接寫影片網址，一行一首；
+專輯名稱相同的幾行會合成一張：
 
 ```
 ja | 第一張 EP | https://www.youtube.com/playlist?list=...
 en | -         | https://www.youtube.com/playlist?list=...
+ja | 單曲      | https://www.youtube.com/watch?v=...
 ```
 
 ```bash

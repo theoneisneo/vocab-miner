@@ -76,6 +76,12 @@ def test_playlist_to_list_and_back(tmp_path):
         youtube.read_targets(["nope"])
 
 
+def test_video_url_is_a_list_of_one():
+    title, entries = youtube.playlist_entries("https://www.youtube.com/watch?v=aaaaaaaaaaa", ydl_factory=FakeYDL)
+    assert title == "With subtitles"
+    assert [(e["id"], e["title"]) for e in entries] == [("aaaaaaaaaaa", "With subtitles")]
+
+
 def test_download_subtitles(tmp_path):
     targets = [("aaaaaaaaaaa", ""), ("bbbbbbbbbbb", "Two"), ("ccccccccccc", ""), ("ddddddddddd", "")]
     res = youtube.download_subtitles(targets, tmp_path, pause=0, ydl_factory=FakeYDL)

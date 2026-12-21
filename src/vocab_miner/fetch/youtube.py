@@ -41,10 +41,15 @@ def _yt_dlp():
 # ---------- playlist -> list ----------
 
 def playlist_entries(url: str, ydl_factory: Callable | None = None) -> tuple[str, list[dict]]:
-    """(playlist title, [{id, title, channel, duration}]) without downloading anything."""
+    """(playlist title, [{id, title, channel, duration}]) without downloading anything. A video url gives a list
+    of that one video."""
     factory = ydl_factory or _yt_dlp().YoutubeDL
     with factory({"extract_flat": "in_playlist", "quiet": True, "skip_download": True}) as ydl:
         info = ydl.extract_info(url, download=False)
+    if "entries" not in info and (vid := info.get("id") or video_id(url)):
+        return info.get("title") or "", [{"id": vid, "title": info.get("title") or "",
+                                          "channel": info.get("channel") or info.get("uploader") or "",
+                                          "duration": info.get("duration") or ""}]
     entries = [{"id": e["id"], "title": e.get("title") or "",
                 "channel": e.get("channel") or e.get("uploader") or "", "duration": e.get("duration") or ""}
                for e in info.get("entries") or [] if e and e.get("id")]
@@ -202,20 +207,23 @@ class Playlist:
 
     @property
     def list_id(self) -> str:
-        m = LIST_ID.search(self.url)
-        return (m.group(1) or m.group(2)) if m else ""
+        """The playlist / album id, or the video id when the url is one video."""
+        if m := LIST_ID.search(self.url):
+            return m.group(1) or m.group(2)
+        return video_id(self.url) or ""
 
 
 def read_playlists(path: Path) -> list[Playlist]:
-    """Lines "language | album | url"; "#" starts a comment, album "-" means not an album."""
+    """Lines "language | album | url"; "#" starts a comment, album "-" means not an album. The url is a playlist,
+    a YouTube Music album, or one video (a song not in any playlist; lines with the same album make one album)."""
     out = []
     for n, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
         line = line.split("#", 1)[0].strip() if line.lstrip().startswith("#") else line.strip()
         if not line:
             continue
         parts = [p.strip() for p in line.split("|")]
-        if len(parts) != 3 or not LIST_ID.search(parts[2]):
-            raise ValueError(f"{path}:{n}: expected 'language | album | playlist url', got {line!r}")
+        if len(parts) != 3 or not (LIST_ID.search(parts[2]) or VIDEO_ID.search(parts[2])):
+            raise ValueError(f"{path}:{n}: expected 'language | album | playlist or video url', got {line!r}")
         out.append(Playlist(parts[0], "" if parts[1] == "-" else parts[1], parts[2]))
     return out
 

@@ -43,7 +43,7 @@ folder). Song projects made by `vm new` live in `data/<name>/` with their lyrics
 | Task | What to do |
 |---|---|
 | New artist / album set | `uv run vm new <name> <playlist or YouTube Music album URL>... --artist <name>`, then `uv run vm update --root data/<name>` |
-| More songs or albums | add a line `lang \| album \| url` to `data/<name>/playlists.txt`, then `vm update --root data/<name>` |
+| More songs or albums | add a line `lang \| album \| url` (a playlist, album or single video) to `data/<name>/playlists.txt`, then `vm update --root data/<name>` |
 | Wrong song title or artist | `data/raw/<name>/titles.tsv`: `video id<TAB>title[<TAB>artist]`, then `vm update` |
 | Leave a video out | its video id or title on a line of `data/raw/<name>/skip.txt` |
 | Lyrics with wrong words | put the correct lyrics (one line per line) in `data/raw/<name>/<video id>.txt`, delete `<video id>.lrc`, `vm update` (Whisper only adds timing) |
